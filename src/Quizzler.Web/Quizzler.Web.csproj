@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The MyHub module: a loopback web backend (hub contract v1) that serves Quizzler's quiz as a web page.
+    No extra packages: ASP.NET Core comes with the shared framework.
+  -->
+  <PropertyGroup>
+    <AssemblyName>quizzler-web</AssemblyName>
+    <RootNamespace>Quizzler.Web</RootNamespace>
+    <!-- No launchSettings / static web assets: the UI is embedded in the exe (see QuizzlerServer.MapUi). -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Quizzler.Core\Quizzler.Core.csproj" />
+    <ProjectReference Include="..\Quizzler.Data\Quizzler.Data.csproj" />
+    <ProjectReference Include="..\Quizzler.CodeRunner\Quizzler.CodeRunner.csproj" />
+    <ProjectReference Include="..\Quizzler.Ai\Quizzler.Ai.csproj" />
+    <!-- Copies Quizzler.Sandbox.exe next to the backend: coding exercises run in it (see SandboxProcess). -->
+    <ProjectReference Include="..\Quizzler.Sandbox\Quizzler.Sandbox.csproj" />
+  </ItemGroup>
+
+  <!-- The page, script and styles are served from the exe itself, so there's nothing to find on disk at runtime. -->
+  <ItemGroup>
+    <EmbeddedResource Include="ui\*" LogicalName="ui.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The manifest MyHub reads for the installed copy (tools/install.ps1 copies it next to the exe). -->
+  <ItemGroup>
+    <Content Remove="hub\**" />
+    <None Include="hub\**" />
+  </ItemGroup>
+
+  <!-- The question bank ships with the backend and is imported on start when it changes (shared with the tray app). -->
+  <ItemGroup>
+    <None Include="..\..\content\**\*.json" Link="content\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

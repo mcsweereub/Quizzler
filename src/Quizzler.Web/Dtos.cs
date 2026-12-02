@@ -1,0 +1,174 @@
+using Quizzler.CodeRunner;
+using Quizzler.Data;
+
+namespace Quizzler.Web;
+
+// What the page receives. Serialized as camelCase JSON (ASP.NET Core's web defaults).
+
+/// <summary>An error the page shows as-is (bad request, stale question, missing API key...).</summary>
+public sealed class StudyError(int status, string message) : Exception(message)
+{
+    public int Status { get; } = status;
+}
+
+/// <param name="Phase">"home" (no session), "question", "feedback" or "finished".</param>
+public sealed record StateDto(
+    string Phase,
+    HomeDto? Home,
+    SessionDto? Session,
+    QuestionDto? Question,
+    FeedbackDto? Feedback,
+    CompletedDto? LastCompleted,
+    FinishedDto? Finished);
+
+/// <param name="SavedFilter">The last filter chosen (in the app or here), to preselect in the picker.</param>
+public sealed record HomeDto(bool HasQuestions, int DueReviews, int NewAvailable, string? NextReview, FilterDto SavedFilter, string? Message);
+
+public sealed record SessionDto(int Position, int Total, int Answered, int Correct, string Description);
+
+/// <param name="Style">"mixed", "mc" or "typed".</param>
+/// <param name="Kinds">Kind keys (e.g. "csharp-exercise"); empty = all.</param>
+public sealed record FilterDto(string Style, IReadOnlyList<string> Kinds);
+
+public sealed record PlanDto(int Total, int Reviews, int New, IReadOnlyList<KindCountDto> Kinds);
+
+public sealed record KindCountDto(string Key, string Label, int Count, bool Exercise);
+
+/// <param name="Mode">"choice", "typed" or "exercise".</param>
+/// <param name="CodeLanguage">Language of <see cref="Code"/>: "csharp" or "sql".</param>
+public sealed record QuestionDto(
+    string Id,
+    string Topic,
+    int Difficulty,
+    string Kind,
+    string KindLabel,
+    bool IsNew,
+    string Mode,
+    string Prompt,
+    string? Code,
+    string CodeLanguage,
+    IReadOnlyList<SqlTableDto>? Tables,
+    string? TablesError,
+    IReadOnlyList<string>? Options,
+    bool OptionsAreCode,
+    TypedDto? Typed,
+    ExerciseDto? Exercise);
+
+public sealed record TypedDto(bool MultiLine, string Hint);
+
+/// <param name="Code">The saved draft, else the starter.</param>
+public sealed record ExerciseDto(
+    string Language,
+    string Code,
+    string Starter,
+    string? Helpers,
+    IReadOnlyList<TestDto> Tests,
+    RunDto? LastRun,
+    int FailedRuns,
+    bool Running);
+
+public sealed record TestDto(string Call, string Expect);
+
+/// <param name="State">"correct", "incorrect" or "self-grade".</param>
+public sealed record FeedbackDto(
+    string State,
+    string Response,
+    int? ChosenIndex,
+    int? CorrectIndex,
+    bool CanOverride,
+    bool CanGuess,
+    bool CanEasy,
+    string Answer,
+    bool AnswerIsCode,
+    string Explanation,
+    SqlFeedbackDto? Sql,
+    bool PassedAfterRetries,
+    int FailedRuns,
+    bool CanExplain,
+    bool AiConfigured,
+    bool Flagged);
+
+/// <param name="Result">The query's real result (rows questions).</param>
+/// <param name="Tables">The setup tables, with which rows affect the result.</param>
+/// <param name="Plan">The query plan, one step per line (table-access questions).</param>
+public sealed record SqlFeedbackDto(SqlTableDto? Result, IReadOnlyList<SqlTableDto> Tables, IReadOnlyList<string>? Plan);
+
+/// <param name="RowMatters">Per row: deleting it would change the result. Null when not analysed.</param>
+public sealed record SqlTableDto(string Name, IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<string>> Rows, IReadOnlyList<string> Indexes, IReadOnlyList<bool>? RowMatters)
+{
+    public static SqlTableDto From(SqlTable t, IReadOnlyList<bool>? rowMatters = null, string? name = null) =>
+        new(name ?? t.Name, t.Columns, t.Rows, t.IndexList, rowMatters);
+}
+
+/// <param name="State">Per test: "passed", "failed" or "pending".</param>
+public sealed record RunTestDto(int Number, string Call, string Expected, string? Actual, string? Error, string State);
+
+/// <param name="Status">"passed", "failed", "compile-error", "timed-out" or "crashed".</param>
+public sealed record RunDto(
+    string Status,
+    string Summary,
+    bool AllPassed,
+    IReadOnlyList<string> CompileErrors,
+    IReadOnlyList<RunTestDto> Tests,
+    string Output,
+    SqlTableDto? SqlActual,
+    SqlTableDto? SqlExpected)
+{
+    private const int MaxOutput = 4000;
+
+    public static RunDto From(ExerciseResult r) => new(
+        r.Status switch
+        {
+            ExerciseStatus.Passed => "passed",
+            ExerciseStatus.CompileError => "compile-error",
+            ExerciseStatus.TimedOut => "timed-out",
+            ExerciseStatus.Crashed => "crashed",
+            _ => "failed",
+        },
+        r.Summary,
+        r.AllPassed,
+        r.CompileErrors.Select(e => e.ToString()).ToList(),
+        r.Status == ExerciseStatus.CompileError ? [] : r.Tests.Select(t => new RunTestDto(
+            t.Index + 1, t.Call, t.Expected, t.Actual, t.Error,
+            t.Passed ? "passed" : t.Ran || t.Error is not null and not "didn't run" ? "failed" : "pending")).ToList(),
+        r.Output.Length > MaxOutput ? r.Output[..MaxOutput] + "\n…" : r.Output,
+        r.Sql?.Actual is { } actual ? SqlTableDto.From(actual, name: "Your result") : null,
+        // The expected rows only after a real attempt (a query that ran), never for an empty or broken one.
+        r.Sql is { Passed: false, Actual: not null } sql ? SqlTableDto.From(sql.Expected, name: "Expected") : null);
+}
+
+/// <summary>The question just answered: when it comes back.</summary>
+public sealed record CompletedDto(string QuestionId, bool Correct, string NextReview, string NextMode);
+
+public sealed record FinishedDto(int Answered, int Correct, string? NextReview);
+
+public sealed record StatsDto(
+    int CurrentStreak,
+    int LongestStreak,
+    int AnsweredToday,
+    int CorrectToday,
+    double? RecentAccuracy,
+    int RecentAnswers,
+    int QuestionsTotal,
+    int Seen,
+    int Typed,
+    int Mature,
+    IReadOnlyList<DayCountDto> Forecast,
+    IReadOnlyList<DayCountDto> Activity,
+    IReadOnlyList<TopicDto> Topics,
+    IReadOnlyList<LeechDto> Leeches);
+
+public sealed record DayCountDto(string Day, int Count, int Correct);
+
+public sealed record TopicDto(string Topic, int Questions, int Seen, int Mature, double? RecentAccuracy);
+
+public sealed record LeechDto(string Id, string Prompt, int Wrong, int Attempts);
+
+// Request bodies.
+public sealed record StartRequest(FilterDto? Filter);
+public sealed record ChoiceRequest(string QuestionId, int Index);
+public sealed record TypedRequest(string QuestionId, string Text);
+public sealed record CodeRequest(string QuestionId, string Code);
+public sealed record CompleteRequest(string QuestionId, string Outcome);
+public sealed record FlagRequest(string QuestionId, string? Note);
+public sealed record QuestionRequest(string QuestionId);

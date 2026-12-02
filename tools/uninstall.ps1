@@ -4,6 +4,11 @@
 param([switch]$RemoveData, [string]$Destination = (Join-Path $env:LOCALAPPDATA 'Programs\Quizzler'))
 
 Get-Process Quizzler.App -ErrorAction SilentlyContinue | Stop-Process -Force
+# The installed MyHub backend, if MyHub is running it (remove the module from MyHub too).
+$hubDir = Join-Path $Destination 'hub'
+Get-Process quizzler-web -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith($hubDir, [StringComparison]::OrdinalIgnoreCase) } |
+    Stop-Process -Force
 Start-Sleep -Milliseconds 500
 
 # Remove the toast-notification registration (must run from the installed exe; it exits immediately).

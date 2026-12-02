@@ -77,7 +77,7 @@ public partial class App : Application, ITrayHost, ISettingsHost
         if (launchAction is { } clicked) _service.LogEvent(StudyEvent.ReminderClicked, ActionName(clicked) + " (app was closed)");
         ThemeService.Apply(ThemeService.Parse(_db.GetSetting(SettingsViewModel.ThemeSettingKey)));
 
-        var contentMessage = BundledContent.Sync(_db);
+        var contentMessage = Services.BundledContent.Sync(_db);
         ConfigureStartupOnFirstRun();
 
         _tray = new TrayController(this);

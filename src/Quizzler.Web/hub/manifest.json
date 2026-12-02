@@ -1,0 +1,19 @@
+{
+  "$comment": "MyHub module manifest (hub contract v1) for the INSTALLED Quizzler. tools/install.ps1 copies it to %LOCALAPPDATA%\\Programs\\Quizzler\\hub next to quizzler-web.exe; add that folder in MyHub. {token} is a fresh session token per start (passed in the environment and the URL fragment only).",
+  "manifestVersion": 1,
+  "id": "quizzler",
+  "name": "Quizzler",
+  "description": "Spaced-repetition quizzes and coding exercises for software engineering.",
+  "icon": "code",
+  "backend": {
+    "kind": "exe",
+    "project": ".",
+    "command": ["./quizzler-web.exe", "--port", "{port}"],
+    "env": { "HUB_TOKEN": "{token}", "HUB_ORIGIN": "{origin}" },
+    "health": "/health",
+    "startupTimeoutSeconds": 30
+  },
+  "ui": {
+    "iframe": { "path": "/#token={token}" }
+  }
+}

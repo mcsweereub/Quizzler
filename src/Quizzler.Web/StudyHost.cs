@@ -1,0 +1,494 @@
+using Quizzler.Ai;
+using Quizzler.CodeRunner;
+using Quizzler.Core.Questions;
+using Quizzler.Core.Scheduling;
+using Quizzler.Core.Study;
+using Quizzler.Data;
+
+namespace Quizzler.Web;
+
+/// <summary>
+/// The one study session the page drives, kept on the server so a reload (or MyHub reopening the module) picks up
+/// exactly where it was: same question, same shuffled options. All the study rules live in Core's
+/// <see cref="StudySession"/>; this adds what <c>QuizViewModel</c> adds in the tray app (SQL grids, exercise runs and
+/// drafts, outcomes after an answer, flags) and turns it into DTOs.
+/// Every call that acts on a question names its id, so a stale page can't answer the wrong one.
+/// </summary>
+public sealed class StudyHost
+{
+    /// <summary>Shared with the tray app: the last filter chosen in either.</summary>
+    public const string SessionFilterKey = "session_filter";
+
+    private readonly object _gate = new();
+    private readonly QuizDatabase _db;
+    private readonly QuizService _service;
+    private readonly Random _random;
+
+    private StudySession? _session;
+    private string _description = "";
+    private string? _homeMessage;
+    private CompletedDto? _lastCompleted;
+
+    // The current question.
+    private SqlRun? _sqlRun;
+    private IReadOnlyList<SqlTable>? _exerciseTables;
+    private string? _tablesError;
+    private int? _chosenIndex;
+    private int _failedRuns;
+    private ExerciseResult? _lastRun;
+    private bool _running;
+    private bool _flagged;
+
+    public StudyHost(QuizDatabase db, Random? random = null)
+    {
+        _db = db;
+        _service = new QuizService(db) { Client = "hub" };
+        _random = random ?? new Random();
+    }
+
+    public QuizService Service => _service;
+
+    // ------------------------------------------------------------------ reading
+
+    public StateDto GetState()
+    {
+        lock (_gate) return State();
+    }
+
+    /// <summary>Counts for the picker: the chosen filter's total, and each kind's count in the chosen style.</summary>
+    public PlanDto Plan(FilterDto filter)
+    {
+        var chosen = ToFilter(filter);
+        var kinds = QuestionKinds.All;
+        var plans = _service.PlanSessions(kinds.Select(k => chosen with { Kinds = new HashSet<QuestionKind> { k } }).Prepend(chosen));
+        return new PlanDto(plans[0].Items.Count, plans[0].DueReviews, plans[0].NewCards,
+            kinds.Select((k, i) => new KindCountDto(QuestionKinds.Key(k), QuestionKinds.Label(k), plans[i + 1].Items.Count, QuestionKinds.IsExercise(k))).ToList());
+    }
+
+    public StatsDto GetStats()
+    {
+        var r = _service.GetStats(_db.GetQuestionHashes());
+        var recent = r.Days.TakeLast(30).ToList();
+        return new StatsDto(
+            r.CurrentStreak, r.LongestStreak, r.AnsweredToday, r.CorrectToday, r.RecentAccuracy, r.RecentAnswers,
+            r.QuestionsTotal, r.Seen, r.Typed, r.Mature,
+            r.Forecast.Select(f => new DayCountDto(f.Day.ToString("yyyy-MM-dd"), f.Due, 0)).ToList(),
+            recent.Select(d => new DayCountDto(d.Day.ToString("yyyy-MM-dd"), d.Answers, d.Correct)).ToList(),
+            r.Topics.Select(t => new TopicDto(t.Topic, t.Questions, t.Seen, t.Mature, t.RecentAccuracy)).ToList(),
+            r.Leeches.Take(10).Select(l => new LeechDto(l.Question.Id, l.Question.Prompt, l.Wrong, l.Attempts)).ToList());
+    }
+
+    // ------------------------------------------------------------------ session
+
+    /// <param name="filter">Null = everything due. A filter is remembered for next time (shared with the tray app).</param>
+    public StateDto Start(FilterDto? filter)
+    {
+        lock (_gate)
+        {
+            if (_session is { IsFinished: false, Pending: not null })
+                throw new StudyError(409, "Finish the current question first.");
+            EndCore();
+
+            var chosen = filter is null ? SessionFilter.Everything : ToFilter(filter);
+            if (filter is not null) _db.SetSetting(SessionFilterKey, chosen.Serialize());
+
+            var plan = _service.PlanSession(chosen);
+            if (plan.IsEmpty)
+            {
+                var summary = _service.GetDueSummary();
+                _homeMessage = !chosen.IsEverything && summary.Total > 0
+                    ? $"Nothing is ready for {chosen.Describe()}, but {summary.Total} other question(s) are."
+                    : "Nothing is due right now.";
+                return State();
+            }
+
+            _session = new StudySession(_service, plan, _random, chosen);
+            _description = $"{plan.DueReviews} to review · {plan.NewCards} new" + (chosen.IsEverything ? "" : $" · {chosen.Describe()}");
+            _homeMessage = null;
+            _lastCompleted = null;
+            Advance();
+            return State();
+        }
+    }
+
+    /// <summary>Leaves the session. An answered-but-unconfirmed question still counts (as in the tray app).</summary>
+    public StateDto End()
+    {
+        lock (_gate)
+        {
+            EndCore();
+            return State();
+        }
+    }
+
+    private void EndCore()
+    {
+        if (_session is null) return;
+        if (_session is { Current: not null, Pending: { State: not AnswerState.NeedsSelfGrade } pending })
+            _session.Complete(DefaultOutcome(_session.Current, pending));
+        _session.End();
+        _session = null;
+        _lastCompleted = null;
+        ResetQuestion();
+    }
+
+    // ------------------------------------------------------------------ answering
+
+    public StateDto Choose(string questionId, int index)
+    {
+        lock (_gate)
+        {
+            var session = RequireQuestion(questionId);
+            if (session.Choices is null) throw new StudyError(400, "This question isn't multiple choice.");
+            if (index < 0 || index >= session.Choices.Options.Count) throw new StudyError(400, "There's no such option.");
+            session.SubmitChoice(index);
+            _chosenIndex = index;
+            return State();
+        }
+    }
+
+    public StateDto SubmitTyped(string questionId, string text)
+    {
+        lock (_gate)
+        {
+            var session = RequireQuestion(questionId);
+            if (session.Current!.Question.IsExercise || session.Current.Stage != CardStage.Typed)
+                throw new StudyError(400, "This question isn't typed.");
+            if (string.IsNullOrWhiteSpace(text)) throw new StudyError(400, "Type an answer first.");
+            session.SubmitTyped(text.TrimEnd());
+            return State();
+        }
+    }
+
+    public async Task<StateDto> RunExerciseAsync(string questionId, string code)
+    {
+        SessionItem item;
+        lock (_gate)
+        {
+            var session = RequireQuestion(questionId);
+            item = session.Current!;
+            if (!item.Question.IsExercise) throw new StudyError(400, "This question isn't a coding exercise.");
+            if (_running) throw new StudyError(409, "Already running.");
+            var isSql = item.Question.Language == ExerciseLanguage.Sql;
+            if (string.IsNullOrWhiteSpace(code) || isSql && code.Trim() == (item.Question.Starter ?? "").Trim())
+                throw new StudyError(400, isSql ? "Write a query first." : "Write some code first.");
+            SaveDraftCore(item.Question, code);
+            _running = true;
+        }
+
+        ExerciseResult result;
+        try
+        {
+            result = await ExerciseRunner.RunAsync(item.Question, code);
+        }
+        catch (Exception ex)
+        {
+            lock (_gate) _running = false;
+            throw new StudyError(500, $"Couldn't run the code: {ex.Message}");
+        }
+
+        lock (_gate)
+        {
+            _running = false;
+            if (_session?.Current != item || _session.Pending is not null) return State(); // moved on while it ran
+
+            _lastRun = result;
+            _service.LogEvent(StudyEvent.ExerciseRun, result.Status == ExerciseStatus.CompileError
+                ? $"{item.Question.Id}: compile error"
+                : $"{item.Question.Id}: {result.PassedCount}/{result.TotalCount} passed ({result.Status.ToString().ToLowerInvariant()})");
+
+            if (result.AllPassed)
+            {
+                DeleteDraft(item.Question);
+                _session.SubmitExercise(code, passed: true);
+            }
+            else if (result.Status != ExerciseStatus.CompileError)
+            {
+                _failedRuns++; // typos that don't compile aren't held against you
+            }
+            return State();
+        }
+    }
+
+    public StateDto GiveUp(string questionId, string code)
+    {
+        lock (_gate)
+        {
+            var session = RequireQuestion(questionId);
+            if (!session.Current!.Question.IsExercise) throw new StudyError(400, "This question isn't a coding exercise.");
+            if (_running) throw new StudyError(409, "Wait for the run to finish.");
+            DeleteDraft(session.Current.Question);
+            session.SubmitExercise(code, passed: false);
+            return State();
+        }
+    }
+
+    /// <summary>Keeps unsubmitted code (shared with the tray app and the CLI), so closing the module loses nothing.</summary>
+    public void SaveDraft(string questionId, string code)
+    {
+        lock (_gate)
+        {
+            var session = RequireQuestion(questionId);
+            if (!session.Current!.Question.IsExercise) throw new StudyError(400, "This question isn't a coding exercise.");
+            SaveDraftCore(session.Current.Question, code);
+        }
+    }
+
+    /// <param name="outcome">
+    /// "next" (the default: right, wrong, or "struggled" for an exercise passed after failed runs), "guessed", "easy",
+    /// "override" (a typed answer the grader rejected was actually right), or "right"/"wrong" for a self-graded answer.
+    /// </param>
+    public StateDto Complete(string questionId, string outcome)
+    {
+        lock (_gate)
+        {
+            var (session, item, pending) = RequirePending(questionId);
+            var value = outcome switch
+            {
+                "next" when pending.State == AnswerState.NeedsSelfGrade => throw new StudyError(400, "Say whether you got it right."),
+                "next" => DefaultOutcome(item, pending),
+                "guessed" when pending.State == AnswerState.Correct => AnswerOutcome.Guessed,
+                "easy" when pending.State == AnswerState.Correct => AnswerOutcome.Easy,
+                "override" when pending.CanOverride => AnswerOutcome.Right,
+                "right" when pending.State == AnswerState.NeedsSelfGrade => AnswerOutcome.Right,
+                "wrong" when pending.State == AnswerState.NeedsSelfGrade => AnswerOutcome.Wrong,
+                _ => throw new StudyError(400, $"\"{outcome}\" isn't possible for this answer."),
+            };
+
+            var card = session.Complete(value);
+            _lastCompleted = new CompletedDto(item.Question.Id, value != AnswerOutcome.Wrong,
+                TimeText.Until(card.DueAt - _service.Now), card.Stage == CardStage.Typed ? "typed" : "multiple choice");
+            Advance();
+            return State();
+        }
+    }
+
+    public StateDto Flag(string questionId, string? note)
+    {
+        lock (_gate)
+        {
+            RequireCurrent(questionId);
+            _service.Flag(questionId, string.IsNullOrWhiteSpace(note) ? null : note.Trim());
+            _flagged = true;
+            return State();
+        }
+    }
+
+    /// <summary>Checks "explain my mistake" is possible and builds the request; the caller streams the answer.</summary>
+    public (MistakeRequest Request, string ApiKey) PrepareExplain(string questionId)
+    {
+        lock (_gate)
+        {
+            var (_, item, pending) = RequirePending(questionId);
+            if (pending.State == AnswerState.Correct) throw new StudyError(400, "That answer was right.");
+            var key = Keys().GetKey()
+                ?? throw new StudyError(400, "No Anthropic API key. Set ANTHROPIC_API_KEY, or add a key in the Quizzler tray app's Settings → Claude.");
+            _service.LogEvent(StudyEvent.ExplanationRequested, item.Question.Id);
+            var q = item.Question;
+            return (new MistakeRequest(q, pending.Response,
+                WasMultipleChoice: item.Stage == CardStage.MultipleChoice && !q.IsExercise,
+                RunReport: q.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null), key);
+        }
+    }
+
+    public void LogExplainFailure(string questionId, string message) =>
+        _service.LogEvent(StudyEvent.ExplanationRequested, $"{questionId} failed: {message}");
+
+    // ------------------------------------------------------------------ internals
+
+    /// <summary>Wrong if wrong; "struggled" (Hard) for an exercise passed after failed runs; otherwise right.</summary>
+    private AnswerOutcome DefaultOutcome(SessionItem item, PendingAnswer pending) => pending.State switch
+    {
+        AnswerState.Incorrect => AnswerOutcome.Wrong,
+        AnswerState.Correct when item.Question.IsExercise && _failedRuns > 0 => AnswerOutcome.Guessed,
+        _ => AnswerOutcome.Right,
+    };
+
+    private void Advance()
+    {
+        ResetQuestion();
+        if (_session is null || !_session.MoveNext()) return;
+
+        var q = _session.Current!.Question;
+        try
+        {
+            if (q.Type == QuestionType.PredictResult)
+                _sqlRun = SqlSandbox.Run(q, analyseRows: true);
+            else if (q is { IsExercise: true, Language: ExerciseLanguage.Sql })
+                _exerciseTables = SqlSandbox.Run(q.Setup ?? "", q.Answer).Tables;
+        }
+        catch (SqlRunException ex)
+        {
+            _tablesError = ex.Message;
+        }
+        if (q is { IsExercise: true, Language: not ExerciseLanguage.Sql })
+            _ = ExerciseRunner.WarmUpAsync(); // so the first run isn't slowed by the compiler starting up
+    }
+
+    private void ResetQuestion()
+    {
+        _sqlRun = null;
+        _exerciseTables = null;
+        _tablesError = null;
+        _chosenIndex = null;
+        _failedRuns = 0;
+        _lastRun = null;
+        _running = false;
+        _flagged = false;
+    }
+
+    private StudySession RequireCurrent(string questionId)
+    {
+        if (_session?.Current is not { } item) throw new StudyError(409, "There's no question open. Reload the page.");
+        if (item.Question.Id != questionId) throw new StudyError(409, "That question isn't the current one any more. Reload the page.");
+        return _session;
+    }
+
+    private StudySession RequireQuestion(string questionId)
+    {
+        var session = RequireCurrent(questionId);
+        if (session.Pending is not null) throw new StudyError(409, "That question is already answered.");
+        return session;
+    }
+
+    private (StudySession Session, SessionItem Item, PendingAnswer Pending) RequirePending(string questionId)
+    {
+        var session = RequireCurrent(questionId);
+        return session.Pending is { } pending
+            ? (session, session.Current!, pending)
+            : throw new StudyError(409, "Answer the question first.");
+    }
+
+    private ApiKeyStore Keys() => new(_db.GetSetting, _db.SetOrDeleteSetting);
+
+    private static string DraftKey(string questionId) => $"draft:{questionId}";
+
+    private string? LoadDraft(Question q) => _db.GetSetting(DraftKey(q.Id));
+
+    private void SaveDraftCore(Question q, string code) =>
+        _db.SetOrDeleteSetting(DraftKey(q.Id), string.IsNullOrWhiteSpace(code) || code.Trim() == (q.Starter ?? "").Trim() ? null : code);
+
+    private void DeleteDraft(Question q) => _db.SetOrDeleteSetting(DraftKey(q.Id), null);
+
+    private static SessionFilter ToFilter(FilterDto dto) => new()
+    {
+        Style = SessionFilter.ParseStyle(dto.Style ?? "") ?? AnswerStyle.Mixed,
+        Kinds = dto.Kinds is { Count: > 0 } ? SessionFilter.ParseKinds(string.Join(',', dto.Kinds)) : null,
+    };
+
+    private static FilterDto ToDto(SessionFilter f) => new(
+        f.Style switch { AnswerStyle.MultipleChoiceOnly => "mc", AnswerStyle.TypedOnly => "typed", _ => "mixed" },
+        f.Kinds is null ? [] : f.Kinds.Order().Select(QuestionKinds.Key).ToList());
+
+    private StateDto State()
+    {
+        if (_session is null) return new StateDto("home", Home(), null, null, null, null, null);
+
+        var progress = new SessionDto(_session.Position, _session.Total, _session.Answered, _session.CorrectCount, _description);
+        if (_session.IsFinished || _session.Current is null)
+        {
+            var next = _service.GetDueSummary().NextDueAt is { } at ? TimeText.Until(at - _service.Now) : null;
+            return new StateDto("finished", null, progress, null, null, _lastCompleted,
+                new FinishedDto(_session.Answered, _session.CorrectCount, next));
+        }
+
+        var item = _session.Current;
+        var feedback = _session.Pending is { } pending ? Feedback(item, pending) : null;
+        return new StateDto(feedback is null ? "question" : "feedback", null, progress, Question(item), feedback, _lastCompleted, null);
+    }
+
+    private HomeDto Home()
+    {
+        var summary = _service.GetDueSummary();
+        var next = summary.NextDueAt is { } at ? TimeText.Until(at - _service.Now) : null;
+        var saved = SessionFilter.Parse(_db.GetSetting(SessionFilterKey));
+        return new HomeDto(_db.GetActiveQuestions().Count > 0, summary.DueReviews, summary.NewAvailable, next, ToDto(saved), _homeMessage);
+    }
+
+    private QuestionDto Question(SessionItem item)
+    {
+        var q = item.Question;
+        var mode = q.IsExercise ? "exercise" : item.Stage == CardStage.MultipleChoice ? "choice" : "typed";
+        var kind = QuestionKinds.Of(q);
+
+        IReadOnlyList<SqlTableDto>? tables =
+            _sqlRun is not null ? _sqlRun.Tables.Select(t => SqlTableDto.From(t)).ToList()
+            : _exerciseTables?.Select(t => SqlTableDto.From(t)).ToList();
+
+        var options = _session!.Choices?.Options;
+
+        TypedDto? typed = null;
+        if (mode == "typed")
+        {
+            var isRowCount = q is { Type: QuestionType.PredictResult, EffectiveExpect: ResultExpectation.RowCount };
+            var isPlan = q is { Type: QuestionType.PredictResult, EffectiveExpect: ResultExpectation.TableAccess };
+            var hint = q.Type switch
+            {
+                _ when isRowCount => "How many rows does it return?",
+                _ when isPlan => "How is the table read? (Full table scan, Full index scan, Covering index scan, Index seek, Covering index seek, Primary key seek)",
+                QuestionType.PredictOutput => "Type the exact output.",
+                QuestionType.PredictResult => "Type the result rows: one per line, values separated by commas, NULL for nulls.",
+                _ when q.EffectiveRecall == RecallGrading.Self => "Write your answer, then compare it with the real one.",
+                _ => "Your answer",
+            };
+            var multiLine = !isRowCount && !isPlan && (q.Type != QuestionType.Concept || q.EffectiveRecall == RecallGrading.Self);
+            typed = new TypedDto(multiLine, hint);
+        }
+
+        ExerciseDto? exercise = null;
+        if (q.IsExercise)
+        {
+            var starter = q.Starter ?? "";
+            exercise = new ExerciseDto(
+                q.Language == ExerciseLanguage.Sql ? "sql" : "csharp",
+                LoadDraft(q) ?? starter,
+                starter,
+                q.Helpers,
+                q.Tests.Select(t => new TestDto(t.Call, t.Expect)).ToList(),
+                _lastRun is null ? null : RunDto.From(_lastRun),
+                _failedRuns,
+                _running);
+        }
+
+        return new QuestionDto(
+            q.Id, q.Topic, q.Difficulty, QuestionKinds.Key(kind), QuestionKinds.Label(kind), item.IsNew, mode,
+            q.Prompt, string.IsNullOrWhiteSpace(q.Code) ? null : q.Code,
+            q.Type == QuestionType.PredictResult ? "sql" : "csharp",
+            tables, _tablesError,
+            options, options is not null && (q.Type == QuestionType.PickTheCode || options.Any(o => o.Contains('\n'))),
+            typed, exercise);
+    }
+
+    private FeedbackDto Feedback(SessionItem item, PendingAnswer pending)
+    {
+        var q = item.Question;
+        SqlFeedbackDto? sql = null;
+        if (_sqlRun is { } run)
+        {
+            sql = q.EffectiveExpect == ResultExpectation.TableAccess
+                ? new SqlFeedbackDto(null, run.Tables.Select(t => SqlTableDto.From(t)).ToList(),
+                    run.Plan.Select(s => new string(' ', s.Depth * 3) + s.Detail).ToList())
+                : new SqlFeedbackDto(SqlTableDto.From(run.Result, name: run.Result.Rows.Count == 1 ? "Result · 1 row" : $"Result · {run.Result.Rows.Count} rows"),
+                    run.Tables.Select((t, i) => SqlTableDto.From(t, run.RowMatters?[i])).ToList(), null);
+        }
+
+        var correct = pending.State == AnswerState.Correct;
+        return new FeedbackDto(
+            pending.State switch { AnswerState.Correct => "correct", AnswerState.Incorrect => "incorrect", _ => "self-grade" },
+            pending.Response,
+            _chosenIndex,
+            _session!.Choices?.CorrectIndex,
+            pending.CanOverride,
+            correct && !q.IsExercise,
+            correct,
+            q.Answer,
+            q.Answer.Contains('\n') || q.Type is QuestionType.PredictOutput or QuestionType.PickTheCode or QuestionType.WriteCode,
+            q.Explanation,
+            sql,
+            correct && q.IsExercise && _failedRuns > 0,
+            _failedRuns,
+            !correct,
+            Keys().IsConfigured,
+            _flagged);
+    }
+}

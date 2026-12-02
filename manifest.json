@@ -1,0 +1,19 @@
+{
+  "$comment": "MyHub module manifest (hub contract v1) for DEVELOPMENT: runs the backend from this checkout with dotnet run, so the first start includes a build. For everyday use, install (tools/install.ps1) and add %LOCALAPPDATA%\\Programs\\Quizzler\\hub in MyHub instead.",
+  "manifestVersion": 1,
+  "id": "quizzler-dev",
+  "name": "Quizzler (dev)",
+  "description": "Quizzler's web backend, run from source.",
+  "icon": "code",
+  "backend": {
+    "kind": "dotnet",
+    "project": ".",
+    "command": ["dotnet", "run", "--project", "src/Quizzler.Web", "-c", "Release", "--", "--port", "{port}", "--app-id", "quizzler-dev"],
+    "env": { "HUB_TOKEN": "{token}", "HUB_ORIGIN": "{origin}" },
+    "health": "/health",
+    "startupTimeoutSeconds": 180
+  },
+  "ui": {
+    "iframe": { "path": "/#token={token}" }
+  }
+}

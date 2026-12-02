@@ -27,7 +27,10 @@ src/Quizzler.Data        SQLite store (QuizDatabase implements Core's IQuizStore
 src/Quizzler.Cli         `quizzler` command: quiz, stats, validate, import, flags, settings.
 src/Quizzler.App         WPF tray app (net10.0-windows): tray icon with due-count badge, reminder
                          notifications, quiz window, start with Windows. Ships content/ and auto-imports it.
+src/Quizzler.Web         MyHub module (`quizzler-web.exe`): ASP.NET Core loopback backend + a no-build vanilla JS page.
+                         Same database as the app (client "hub"). See "MyHub module" below.
 tests/Quizzler.Tests     Unit + integration tests, and ContentBankTests (validates and executes content/).
+manifest.json            MyHub manifest for the dev module (dotnet run from the checkout, id quizzler-dev).
 content/<area>/<topic>.json   The question bank (source of truth for questions).
 schema/questions.schema.json  JSON Schema for content files (editor validation/autocomplete).
 tools/                   install.ps1 / uninstall.ps1 (per-user install), make-icon.ps1 (regenerates the .ico).
@@ -51,7 +54,8 @@ tools/                   install.ps1 / uninstall.ps1 (per-user install), make-ic
 - Explain my mistake: button / X after a wrong answer. No key → points to Settings → Claude.
 - `StartupRegistration`: HKCU Run key. **Dev builds (running from bin\Debug|Release) never touch it
   automatically**; only an installed copy enables it on first run.
-- `BundledContent`: imports content shipped next to the exe when its fingerprint changes.
+- `BundledContent` (in Quizzler.Data; the app's `Services/BundledContent` just logs): imports content shipped next to
+  the exe when its fingerprint changes. The fingerprint setting is shared with the MyHub backend.
 - Notifications (`Services/Notifiers.cs`): `ToastNotifier` uses the Windows App SDK (`Microsoft.WindowsAppSDK.Foundation`,
   bundled self-contained, so no runtime install) for toasts with "Start quiz" / "Snooze 1 hour" buttons.
   Falls back to `BalloonNotifier` (H.NotifyIcon tray balloons) if the SDK can't initialise. Button clicks
@@ -83,6 +87,35 @@ recorded their keystrokes as answers and triggered shortcuts). Safe options:
 - If a visible run is unavoidable, ask the user first. Use `--db <scratch>` and `--no-activate`.
 Don't capture the whole screen; it may contain the user's private windows.
 
+### MyHub module (src/Quizzler.Web)
+
+MyHub (C:\Code\MyHub, the user's app launcher) hosts "modules": programs with a web UI, shown in an embedded WebView2.
+Its contract v1 (same as TheInformantGUI's `hub/contract.py`) is implemented in `HubContract.cs`, and must keep holding:
+- Listens on 127.0.0.1 only, on `--port`. `GET /health` → `{"status":"ok","app":<id>,"version":...}`, no token.
+  **`app` must equal the manifest's id** (MyHub refuses otherwise), hence `--app-id quizzler-dev` in the dev manifest.
+- Every other request needs `X-Hub-Token` = env `HUB_TOKEN` (≥ 16 chars), never accepted in a URL. Only the page shell
+  (`/`, `/index.html`, `/app.js`, `/app.css`, `/favicon.svg`) is open. The page reads the token from `#token=` once,
+  keeps it in sessionStorage, clears the fragment. Non-loopback Host → 421. CORS only for `HUB_ORIGIN` origins.
+  CSP self-only (no inline scripts, no external anything), nosniff, no-referrer, `no-store` on /api. `GET /api/status`
+  is the token-checked ping MyHub's module test uses.
+- Manifests: `src/Quizzler.Web/hub/manifest.json` (kind exe, copied by install.ps1 to `...\Programs\Quizzler\hub`) and
+  the repo-root `manifest.json` (kind dotnet). MyHub pins a hash of the approved manifest: any edit makes the user
+  re-approve it, so don't touch them casually. The token must never appear in `command` (MyHub rejects it).
+
+Structure: `QuizzlerServer.Build` (pipeline + endpoints), `StudyHost` (the one session, server-side, so a reload or a
+reopened module resumes on the same question with the same options; every mutating call names the question id and
+gets 409 if it's stale), `Dtos.cs`, `ui/` (embedded resources: index.html, app.js, app.css; plain script, no build;
+markdown is HTML-escaped before the `code`/**bold**/*italic*/fence subset is applied). StudyHost mirrors
+`QuizViewModel`'s rules (default outcome, exercise "struggled" after failed runs, drafts in `draft:<id>`, the
+`session_filter` setting). If you change study behaviour in the app, change it here too.
+
+Testing: `tests/Quizzler.Tests/Web` (StudyHost rules, contract helpers, a real loopback server on a free port).
+Headless checks are safe here: run `quizzler-web.exe --port <p> --db <scratch>` with `HUB_TOKEN` set and curl it;
+render the page with headless Edge (`msedge --headless=new --user-data-dir=<scratch> --screenshot=...
+"http://127.0.0.1:<p>/#token=..."`), no window appears. MyHub's own check (Debug build, windowless):
+`MYHUB_DATA=<scratch> QUIZZLER_DB=<scratch.db> MyHub.exe --moduletest <module folder> <out dir>`. Always set both
+variables so neither MyHub's config nor the user's Quizzler database is touched.
+
 ## Commands
 
 ```
@@ -94,7 +127,8 @@ dotnet run --project src/Quizzler.Cli -- quiz       # study in the terminal (--t
 dotnet run --project src/Quizzler.Cli -- stats
 dotnet run --project src/Quizzler.Cli -- flags      # questions the user flagged as wrong/unclear
 dotnet run --project src/Quizzler.App               # the tray app (dev build)
-powershell -ExecutionPolicy Bypass -File tools/install.ps1   # install/update to %LOCALAPPDATA%\Programs\Quizzler
+dotnet run --project src/Quizzler.Web -- --port 47621 --db <scratch>   # MyHub backend; prints a #token= link if HUB_TOKEN unset
+powershell -ExecutionPolicy Bypass -File tools/install.ps1   # install/update to %LOCALAPPDATA%\Programs\Quizzler (app, cli, hub)
 ```
 
 After adding questions, the user re-runs `tools/install.ps1`; the installed app imports the new content on launch.
@@ -112,7 +146,7 @@ All database commands take `--db <path>`; default is `$QUIZZLER_DB`, then `%LOCA
 - Timestamps are stored as UTC Unix milliseconds. Schema changes = append a script in Migrations.cs.
 - Review history is the long-term dataset (stats now, maybe an FSRS scheduler later), and can't be backfilled, so
   keep recording it fully. Each review stores the grader's verdict (`grade`: an Incorrect grade with a non-Again rating
-  = the user overrode it), `interval_before`/`due_before`/`interval_after`, `client` (app/cli) and `question_hash`
+  = the user overrode it), `interval_before`/`due_before`/`interval_after`, `client` (app/cli/hub) and `question_hash`
   (the question's content hash then, so leeches ignore answers to an older wording). Rows from before schema v2 have
   NULLs there. Usage events (`events` table, kinds in Core's `StudyEvent`): reminders shown/clicked, snoozes,
   sessions started/ended, app starts. Log new behaviours there rather than in the text log if stats might use them.

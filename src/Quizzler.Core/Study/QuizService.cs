@@ -32,7 +32,7 @@ public sealed class QuizService(IQuizStore store, ReviewEngine engine, TimeProvi
 
     public DateTimeOffset Now => clock.GetLocalNow();
 
-    /// <summary>Recorded with every answer and event: "app" or "cli".</summary>
+    /// <summary>Recorded with every answer and event: "app", "cli" or "hub" (MyHub module).</summary>
     public string Client { get; init; } = "unknown";
 
     public IQuizStore Store => store;

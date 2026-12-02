@@ -50,6 +50,22 @@ To give it to someone who doesn't have .NET installed, add `-SelfContained`.
 
 To remove it: `tools/uninstall.ps1` (add `-RemoveData` to delete your progress too).
 
+## In MyHub
+
+Quizzler also runs as a MyHub module: the same quiz (multiple choice, typed recall, SQL grids,
+coding exercises, Ask Claude, flags, stats) as a page inside MyHub, sharing the tray app's database and progress.
+
+1. Run `tools/install.ps1`. It also publishes the module to `%LOCALAPPDATA%\Programs\Quizzler\hub`.
+2. In MyHub: **Add module** → pick that `hub` folder → approve the command it shows.
+
+Opening it starts `quizzler-web.exe` on a loopback port; MyHub stops it when it closes. Re-running the installer
+updates it (reopen the module afterwards). To run it from this checkout instead (builds on first start), add the
+repo folder itself: its `manifest.json` is the dev module, **Quizzler (dev)**.
+
+The page uses the same keys as the quiz window (`1`–`9`, `Enter`, `G`, `E`, `O`, `Y`/`N`, `X`, `F`, `Ctrl+Enter`).
+A session survives closing the module: reopen it and you're on the same question, and exercise code is kept as a
+draft. "Ask Claude" uses `ANTHROPIC_API_KEY` or the key saved in the tray app's Settings.
+
 ## Using the app
 
 - **Tray icon**: the red badge shows how many questions are due. Left-click to start a quiz; right-click
@@ -139,6 +155,8 @@ src/Quizzler.Ai          "Ask Claude what I got wrong" (Anthropic C# SDK)
 src/Quizzler.Data        SQLite store and migrations
 src/Quizzler.Cli         The quizzler command
 src/Quizzler.App         WPF tray app (net10.0-windows)
+src/Quizzler.Web         MyHub module: loopback web backend + the quiz page (hub contract v1)
+manifest.json            MyHub manifest for running the module from this checkout
 tests/Quizzler.Tests     Unit, integration and question-bank tests
 content/                 The question bank
 schema/                  JSON Schema for question files

@@ -31,7 +31,7 @@ public sealed record ReviewLog(
     /// <summary>The interval the scheduler chose after this review.</summary>
     public double? IntervalAfterDays { get; init; }
 
-    /// <summary>Which front end recorded it: "app" or "cli".</summary>
+    /// <summary>Which front end recorded it: "app", "cli" or "hub" (MyHub module).</summary>
     public string? Client { get; init; }
 
     /// <summary>The question's content hash at the time (filled in by the store), so answers to an older wording can be told apart.</summary>

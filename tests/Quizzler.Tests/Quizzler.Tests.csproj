@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\Quizzler.CodeRunner\Quizzler.CodeRunner.csproj" />
     <ProjectReference Include="..\..\src\Quizzler.Data\Quizzler.Data.csproj" />
     <ProjectReference Include="..\..\src\Quizzler.Ai\Quizzler.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Quizzler.Web\Quizzler.Web.csproj" />
     <!-- Exercise tests run code in Quizzler.Sandbox.exe, which must sit next to the test assembly. -->
     <ProjectReference Include="..\..\src\Quizzler.Sandbox\Quizzler.Sandbox.csproj" />
   </ItemGroup>
