@@ -113,7 +113,9 @@ textarea.editor { min-height: 260px; line-height: 1.45; white-space: pre; overfl
 .verdict.self-grade { color: var(--warn); }
 .explanation { color: var(--sub); margin-top: 10px; }
 .label { font-size: 12px; font-weight: 600; color: var(--sub); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 12px; }
-.explain { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; margin-top: 12px; white-space: pre-wrap; }
+.explain { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; margin-top: 12px; line-height: 1.55; }
+.explain .label { margin-top: 0; margin-bottom: 4px; }
+.explain pre.code { background: var(--card); }
 .explain .err { color: var(--bad); }
 .flagbox { display: flex; gap: 8px; margin-top: 10px; }
 

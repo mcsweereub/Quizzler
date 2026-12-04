@@ -94,6 +94,11 @@ async function act(path, body, onError) {
 const qid = () => state?.question?.id;
 
 const start = filter => act('/api/session/start', { filter });
+// Past today's new-question limit: one more batch, as often as wanted.
+const learnMore = more => act('/api/session/start', { filter: more.filter, moreNew: true });
+const learnMoreButton = (more, primary) => more
+  ? button(`Learn ${more.count} more new${more.label ? ` (${more.label})` : ''}`, () => learnMore(more), { primary, id: 'learn-more' })
+  : null;
 const endSession = () => act('/api/session/end', {});
 const choose = index => act('/api/answer/choice', { questionId: qid(), index });
 const complete = outcome => act('/api/complete', { questionId: qid(), outcome });
@@ -129,7 +134,7 @@ function saveFlag(note) {
 
 async function explainMistake() {
   const id = qid();
-  if (!id || explain?.running) return;
+  if (!id || explain?.running || (explain?.questionId === id && explain.text && !explain.error)) return;
   const controller = new AbortController();
   explain = { questionId: id, text: '', error: null, running: true, controller };
   render();
@@ -306,7 +311,10 @@ function homeView() {
         h('div', { class: 'count' }, h('div', { class: 'n' }, home.newAvailable), h('div', { class: 'l' }, 'new today'))),
       home.message ? h('p', { class: 'sub' }, home.message) : null,
       due === 0 && home.nextReview ? h('p', { class: 'sub' }, `Next review ${home.nextReview}.`) : null,
-      h('div', { class: 'actions' }, button(`Study everything due (${due})`, () => start(null), { primary: true, disabled: due === 0, id: 'start-all' }))),
+      due === 0 && home.learnMore ? h('p', { class: 'sub' }, 'That\'s today\'s new questions done, but you can keep going.') : null,
+      h('div', { class: 'actions' },
+        due > 0 || !home.learnMore ? button(`Study everything due (${due})`, () => start(null), { primary: true, disabled: due === 0, id: 'start-all' }) : null,
+        learnMoreButton(home.learnMore, due === 0))),
     pickerCard(),
   ];
 }
@@ -347,6 +355,7 @@ function finishedView() {
       f.nextReview ? h('p', { class: 'sub' }, `Next review ${f.nextReview}.`) : null,
       h('div', { class: 'actions' },
         button('Done', endSession, { primary: true, id: 'done' }),
+        learnMoreButton(f.learnMore, false),
         button('Stats', showStats)))];
 }
 
@@ -540,7 +549,9 @@ function feedbackCard(q, f) {
     if (f.canEasy) acts.push(button(key('E', 'Too easy'), () => complete('easy')));
     if (f.canOverride) acts.push(button(key('O', 'I was actually right'), () => complete('override')));
   }
-  if (f.canExplain) acts.push(button(key('X', explain?.running ? 'Asking Claude…' : 'Ask Claude what I got wrong'), explainMistake, { disabled: explain?.running }));
+  const explainLabel = f.state === 'incorrect' ? 'Ask Claude what I got wrong, in depth' : 'Ask Claude to explain it in depth';
+  if (f.canExplain && !(explain && explain.questionId === q.id && (explain.running || explain.text)))
+    acts.push(button(key('X', explainLabel), explainMistake));
   acts.push(f.flagged ? h('span', { class: 'sub small' }, 'Flagged, thanks.') : button(key('F', 'Flag question'), () => { flagging = true; render(); }));
 
   return h('div', { class: 'card' },
@@ -554,7 +565,10 @@ function feedbackCard(q, f) {
 }
 
 function explainContent() {
-  return [explain.text || (explain.running ? 'Thinking…' : ''), explain.error ? h('div', { class: 'err' }, explain.error) : null];
+  return [
+    h('div', { class: 'label' }, 'Claude'),
+    explain.text ? h('div', { class: 'md', html: md(explain.text) }) : explain.running ? h('div', { class: 'sub' }, 'Thinking…') : null,
+    explain.error ? h('div', { class: 'err' }, explain.error) : null];
 }
 
 function renderExplain() {

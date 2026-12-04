@@ -81,7 +81,8 @@ public sealed class StudyHost
     // ------------------------------------------------------------------ session
 
     /// <param name="filter">Null = everything due. A filter is remembered for next time (shared with the tray app).</param>
-    public StateDto Start(FilterDto? filter)
+    /// <param name="moreNew">Add a batch of new questions past today's limit ("learn more"). The filter isn't remembered.</param>
+    public StateDto Start(FilterDto? filter, bool moreNew = false)
     {
         lock (_gate)
         {
@@ -90,9 +91,9 @@ public sealed class StudyHost
             EndCore();
 
             var chosen = filter is null ? SessionFilter.Everything : ToFilter(filter);
-            if (filter is not null) _db.SetSetting(SessionFilterKey, chosen.Serialize());
+            if (filter is not null && !moreNew) _db.SetSetting(SessionFilterKey, chosen.Serialize());
 
-            var plan = _service.PlanSession(chosen);
+            var plan = _service.PlanSession(chosen, moreNew);
             if (plan.IsEmpty)
             {
                 var summary = _service.GetDueSummary();
@@ -280,14 +281,14 @@ public sealed class StudyHost
         lock (_gate)
         {
             var (_, item, pending) = RequirePending(questionId);
-            if (pending.State == AnswerState.Correct) throw new StudyError(400, "That answer was right.");
             var key = Keys().GetKey()
                 ?? throw new StudyError(400, "No Anthropic API key. Set ANTHROPIC_API_KEY, or add a key in the Quizzler tray app's Settings → Claude.");
             _service.LogEvent(StudyEvent.ExplanationRequested, item.Question.Id);
             var q = item.Question;
             return (new MistakeRequest(q, pending.Response,
                 WasMultipleChoice: item.Stage == CardStage.MultipleChoice && !q.IsExercise,
-                RunReport: q.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null), key);
+                RunReport: q.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null,
+                Verdict: pending.State), key);
         }
     }
 
@@ -389,7 +390,7 @@ public sealed class StudyHost
         {
             var next = _service.GetDueSummary().NextDueAt is { } at ? TimeText.Until(at - _service.Now) : null;
             return new StateDto("finished", null, progress, null, null, _lastCompleted,
-                new FinishedDto(_session.Answered, _session.CorrectCount, next));
+                new FinishedDto(_session.Answered, _session.CorrectCount, next, LearnMore(_session.Filter)));
         }
 
         var item = _session.Current;
@@ -402,7 +403,24 @@ public sealed class StudyHost
         var summary = _service.GetDueSummary();
         var next = summary.NextDueAt is { } at ? TimeText.Until(at - _service.Now) : null;
         var saved = SessionFilter.Parse(_db.GetSetting(SessionFilterKey));
-        return new HomeDto(_db.GetActiveQuestions().Count > 0, summary.DueReviews, summary.NewAvailable, next, ToDto(saved), _homeMessage);
+        return new HomeDto(_db.GetActiveQuestions().Count > 0, summary.DueReviews, summary.NewAvailable, next, ToDto(saved), _homeMessage,
+            LearnMore(SessionFilter.Everything, summary.MoreNew));
+    }
+
+    /// <summary>
+    /// "Learn N more new" past today's limit (as in the tray app): in the given filter's kinds if any unseen are left,
+    /// else in any kind. Null when every question has been seen.
+    /// </summary>
+    private LearnMoreDto? LearnMore(SessionFilter filter, int? everythingMore = null)
+    {
+        var more = filter.IsEverything ? everythingMore ?? _service.GetDueSummary().MoreNew : _service.PlanSession(filter).MoreNew;
+        if (more == 0 && !filter.IsEverything)
+        {
+            filter = SessionFilter.Everything;
+            more = everythingMore ?? _service.GetDueSummary().MoreNew;
+        }
+        return more == 0 ? null
+            : new LearnMoreDto(Math.Min(more, _service.MoreNewBatch), ToDto(filter), filter.IsEverything ? null : filter.Describe());
     }
 
     private QuestionDto Question(SessionItem item)
@@ -487,7 +505,7 @@ public sealed class StudyHost
             sql,
             correct && q.IsExercise && _failedRuns > 0,
             _failedRuns,
-            !correct,
+            true, // Claude explains any answer in depth, right or wrong
             Keys().IsConfigured,
             _flagged);
     }

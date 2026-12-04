@@ -398,7 +398,7 @@
                                    views:InlineText.Markdown="{Binding Feedback.Explanation}" />
 
                         <!-- Explain my mistake (Claude) -->
-                        <Button Content="Ask Claude what I got wrong (X)" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                        <Button Content="{Binding ExplainButtonText}" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
                                 Margin="0,14,0,0" Command="{Binding ExplainCommand}"
                                 Visibility="{Binding CanExplain, Converter={StaticResource BoolToVis}}" />
                         <Border Margin="0,14,0,0" Padding="14,10" CornerRadius="6" Background="{DynamicResource SurfaceBrush}"
@@ -422,13 +422,13 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock FontSize="14" LineHeight="21" TextWrapping="Wrap" views:InlineText.Markdown="{Binding ExplainText}"
+                                <views:MarkdownView FontSize="14" Markdown="{Binding ExplainText}"
                                            Visibility="{Binding HasExplainText, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Text="{Binding ExplainError}" Foreground="{DynamicResource WrongBrush}" TextWrapping="Wrap"
                                            Visibility="{Binding HasExplainError, Converter={StaticResource BoolToVis}}" />
                                 <StackPanel Visibility="{Binding ExplainNeedsKey, Converter={StaticResource BoolToVis}}">
                                     <TextBlock TextWrapping="Wrap"
-                                               Text="Claude can explain the specific misconception behind your answer. It needs an Anthropic API key: add one in Settings (or set ANTHROPIC_API_KEY)." />
+                                               Text="Claude can explain any question in depth, with a demo in code. It needs an Anthropic API key: add one in Settings (or set ANTHROPIC_API_KEY)." />
                                     <Button Content="Open Settings" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,8,0,0"
                                             Command="{Binding OpenSettingsCommand}" />
                                 </StackPanel>
@@ -448,6 +448,8 @@
                                TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,0" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,26,0,0">
                         <Button Content="Close" Style="{StaticResource PrimaryButton}" Command="{Binding CloseCommand}" />
+                        <Button Content="{Binding LearnMoreText}" ContentStringFormat="{}{0} (L)" Style="{StaticResource SecondaryButton}" Command="{Binding LearnMoreCommand}"
+                                Visibility="{Binding CanLearnMore, Converter={StaticResource BoolToVis}}" />
                         <Button Content="Study something else…" Style="{StaticResource SecondaryButton}" Command="{Binding ShowPickerCommand}" />
                         <Button Content="Stats" Style="{StaticResource SecondaryButton}" Command="{Binding OpenStatsCommand}" />
                         <Button Content="Settings" Style="{StaticResource SecondaryButton}" Margin="0" Command="{Binding OpenSettingsCommand}" />

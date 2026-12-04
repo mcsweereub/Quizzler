@@ -190,6 +190,7 @@ public sealed class QuizViewModel : ObservableObject
         RunCommand = new AsyncRelayCommand(RunExerciseAsync);
         GiveUpCommand = new RelayCommand(GiveUp);
         ExplainCommand = new AsyncRelayCommand(ExplainAsync);
+        LearnMoreCommand = new RelayCommand(LearnMore);
 
         if (_options.StartWithPicker) ShowPicker();
         else StartSession(_options.Filter);
@@ -222,6 +223,7 @@ public sealed class QuizViewModel : ObservableObject
     public AsyncRelayCommand RunCommand { get; }
     public RelayCommand GiveUpCommand { get; }
     public AsyncRelayCommand ExplainCommand { get; }
+    public RelayCommand LearnMoreCommand { get; }
 
     public QuizMode Mode
     {
@@ -275,7 +277,9 @@ public sealed class QuizViewModel : ObservableObject
         get => _feedback;
         private set
         {
-            if (SetProperty(ref _feedback, value)) OnPropertyChanged(nameof(CanExplain));
+            if (!SetProperty(ref _feedback, value)) return;
+            OnPropertyChanged(nameof(CanExplain));
+            OnPropertyChanged(nameof(ExplainButtonText));
         }
     }
 
@@ -339,13 +343,38 @@ public sealed class QuizViewModel : ObservableObject
 
     public void StartPickedSession() => Picker?.StartCommand.Execute(null);
 
-    private void StartSession(SessionFilter filter)
+    private void StartSession(SessionFilter filter, bool moreNew = false)
     {
-        var plan = _service.PlanSession(filter);
+        var plan = _service.PlanSession(filter, moreNew);
         _session = new StudySession(_service, plan, filter: filter);
         SessionDescription = plan.IsEmpty ? ""
             : $"{plan.DueReviews} to review · {plan.NewCards} new" + (filter.IsEverything ? "" : $" · {filter.Describe()}");
         Advance();
+    }
+
+    // ------------------------------------------------------------------ learn more (past the daily new limit)
+
+    private SessionFilter? _moreFilter;
+    private string _learnMoreText = "";
+
+    /// <summary>The finished/empty screen's "Learn N more new" button text; empty when nothing new is left.</summary>
+    public string LearnMoreText
+    {
+        get => _learnMoreText;
+        private set
+        {
+            if (SetProperty(ref _learnMoreText, value)) OnPropertyChanged(nameof(CanLearnMore));
+        }
+    }
+
+    public bool CanLearnMore => LearnMoreText.Length > 0;
+
+    /// <summary>Another batch of new questions, ignoring today's limit (as many times as the user likes).</summary>
+    public void LearnMore()
+    {
+        if (!IsDone || _moreFilter is not { } filter) return;
+        _session?.End();
+        StartSession(filter, moreNew: true);
     }
 
     // ------------------------------------------------------------------ actions
@@ -667,8 +696,12 @@ public sealed class QuizViewModel : ObservableObject
         }
     }
 
-    /// <summary>The "Ask Claude why" button: after a wrong answer (or a self-graded one), until asked.</summary>
-    public bool CanExplain => Mode == QuizMode.Feedback && Feedback is { IsCorrect: false } && !IsExplaining && ExplainText.Length == 0 && !ExplainNeedsKey;
+    /// <summary>The "Ask Claude" button: after any answer, right or wrong, until asked.</summary>
+    public bool CanExplain => Mode == QuizMode.Feedback && Feedback is not null && !IsExplaining && ExplainText.Length == 0 && !ExplainNeedsKey;
+
+    public string ExplainButtonText => Feedback?.State == AnswerState.Incorrect
+        ? "Ask Claude what I got wrong, in depth (X)"
+        : "Ask Claude to explain it in depth (X)";
 
     public bool ShowExplainPanel => IsExplaining || ExplainText.Length > 0 || HasExplainError || ExplainNeedsKey;
 
@@ -692,7 +725,8 @@ public sealed class QuizViewModel : ObservableObject
 
         var request = new MistakeRequest(item.Question, pending.Response,
             WasMultipleChoice: item.Stage == CardStage.MultipleChoice && !item.Question.IsExercise,
-            RunReport: item.Question.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null);
+            RunReport: item.Question.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null,
+            Verdict: pending.State);
         try
         {
             await foreach (var chunk in _options.CreateExplainer(key).ExplainAsync(request, cts.Token))
@@ -920,7 +954,20 @@ public sealed class QuizViewModel : ObservableObject
             ? filtered ? $"{summary.Total} more ready in other kinds of question." : $"{summary.Total} more ready now. Open Quizzler again to keep going."
             : summary.NextDueAt is { } next
                 ? $"Next review {TimeText.Until(next - now)}. Quizzler will remind you."
-                : "Add more questions to keep learning.";
+                : summary.MoreNew > 0 ? "That's today's new questions done." : "Add more questions to keep learning.";
+
+        // "Learn more": past today's new-question limit, in the same kinds of question if any are left, else any.
+        var moreFilter = _session?.Filter ?? SessionFilter.Everything;
+        var more = moreFilter.IsEverything ? summary.MoreNew : _service.PlanSession(moreFilter).MoreNew;
+        if (more == 0 && !moreFilter.IsEverything)
+        {
+            moreFilter = SessionFilter.Everything;
+            more = summary.MoreNew;
+        }
+        _moreFilter = more > 0 ? moreFilter : null;
+        LearnMoreText = more > 0
+            ? $"Learn {Math.Min(more, _service.MoreNewBatch)} more new" + (moreFilter.IsEverything ? "" : $" ({moreFilter.Describe()})")
+            : "";
 
         if (_session is null || _session.Total == 0)
         {

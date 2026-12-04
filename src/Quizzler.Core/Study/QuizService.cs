@@ -17,7 +17,8 @@ public enum AnswerOutcome
 }
 
 /// <summary>Counts for the tray icon / notifications.</summary>
-public sealed record DueSummary(int DueReviews, int NewAvailable, DateTimeOffset? NextDueAt)
+/// <param name="MoreNew">Unseen questions beyond today's new-question limit (only offered on request, never counted as due).</param>
+public sealed record DueSummary(int DueReviews, int NewAvailable, DateTimeOffset? NextDueAt, int MoreNew = 0)
 {
     public int Total => DueReviews + NewAvailable;
 }
@@ -49,8 +50,16 @@ public sealed class QuizService(IQuizStore store, ReviewEngine engine, TimeProvi
         }
     }
 
-    public SessionPlan PlanSession(SessionFilter? filter = null) =>
-        SessionPlanner.Plan(store.GetActiveQuestions(), store.GetCards(), store.GetStudySettings(), Now, filter);
+    /// <param name="moreNew">Go past today's new-question limit by one batch (<see cref="MoreNewBatch"/>).</param>
+    public SessionPlan PlanSession(SessionFilter? filter = null, bool moreNew = false)
+    {
+        var settings = store.GetStudySettings();
+        return SessionPlanner.Plan(store.GetActiveQuestions(), store.GetCards(), settings, Now, filter,
+            moreNew ? SessionPlanner.MoreNewBatch(settings) : 0);
+    }
+
+    /// <summary>How many new questions "learn more" adds at most.</summary>
+    public int MoreNewBatch => SessionPlanner.MoreNewBatch(store.GetStudySettings());
 
     /// <summary>How many questions each filter would give right now (one database read for all of them).</summary>
     public IReadOnlyList<SessionPlan> PlanSessions(IEnumerable<SessionFilter> filters)
@@ -73,7 +82,7 @@ public sealed class QuizService(IQuizStore store, ReviewEngine engine, TimeProvi
             .Where(c => c.DueAt > now && activeIds.Contains(c.QuestionId))
             .Select(c => (DateTimeOffset?)c.DueAt)
             .Min();
-        return new DueSummary(plan.DueReviews, plan.NewCards, next);
+        return new DueSummary(plan.DueReviews, plan.NewCards, next, plan.MoreNew);
     }
 
     public static Rating ToRating(AnswerOutcome outcome) => outcome switch

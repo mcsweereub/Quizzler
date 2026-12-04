@@ -159,6 +159,145 @@
       "answer": "37\n-1\nDuplicate",
       "distractors": ["36\n-1\nDuplicate", "37\n0\nDuplicate", "Duplicate\n-1\nDuplicate"],
       "explanation": "Setting via the indexer adds *or overwrites*, so Ada becomes 37 with no error. `TryGetValue` returns false for a missing key (no exception), so -1 is printed. `Add` refuses an existing key and throws `ArgumentException`."
+    },
+    {
+      "id": "cs-collections-0014",
+      "type": "concept",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["sortedset", "choosing-a-collection", "leetcode"],
+      "prompt": "Which .NET collection keeps unique items in sorted order with O(log n) `Add` and `Remove` of *any* item, plus `Min` and `Max` (e.g. tracking the largest value in a sliding window)?",
+      "answer": "SortedSet<T>",
+      "accepted": ["SortedSet"],
+      "distractors": ["PriorityQueue<TElement, TPriority>", "HashSet<T>", "SortedList<TKey, TValue>"],
+      "explanation": "`SortedSet<T>` is a red-black tree: O(log n) add, remove and min/max, plus `GetViewBetween` for ranges. `PriorityQueue` only removes the top item, `HashSet` has no order, and `SortedList` inserts in O(n) because it's backed by arrays. Watch out: it drops duplicates, so store `(value, index)` pairs when values can repeat."
+    },
+    {
+      "id": "cs-collections-0015",
+      "type": "concept",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["deque", "linkedlist", "choosing-a-collection", "leetcode"],
+      "prompt": ".NET has no `Deque<T>`. Which built-in collection gives O(1) add and remove at *both* ends, as the sliding-window-maximum trick needs?",
+      "answer": "LinkedList<T>",
+      "accepted": ["LinkedList"],
+      "distractors": ["List<T>", "Queue<T>", "Stack<T>"],
+      "explanation": "`LinkedList<T>` has `AddFirst`/`AddLast`/`RemoveFirst`/`RemoveLast` plus `First`/`Last`, all O(1). `Queue<T>` only removes from the front and `Stack<T>` only from the top; `List<T>.RemoveAt(0)` is O(n) because everything shifts."
+    },
+    {
+      "id": "cs-collections-0016",
+      "type": "predict-output",
+      "topic": "csharp/collections",
+      "difficulty": 2,
+      "tags": ["priorityqueue", "heap", "leetcode"],
+      "prompt": "What does this program print?",
+      "code": "var pq = new PriorityQueue<string, int>();\npq.Enqueue(\"a\", 3);\npq.Enqueue(\"b\", 1);\npq.Enqueue(\"c\", 2);\nwhile (pq.Count > 0)\n    Console.Write(pq.Dequeue() + \" \");",
+      "answer": "b c a",
+      "distractors": ["a b c", "a c b", "c b a"],
+      "explanation": "`PriorityQueue` is a min-heap: `Dequeue` always returns the element with the *smallest* priority, so 1, 2, 3 gives b, c, a. It doesn't keep insertion order, and it isn't a max-heap unless you pass a reversed comparer."
+    },
+    {
+      "id": "cs-collections-0017",
+      "type": "pick-the-code",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["priorityqueue", "max-heap", "comparer", "leetcode"],
+      "prompt": "Which line creates a `PriorityQueue<int, int>` that dequeues the *largest* priority first (a max-heap)?",
+      "answer": "var pq = new PriorityQueue<int, int>(Comparer<int>.Create((a, b) => b.CompareTo(a)));",
+      "distractors": [
+        "var pq = new PriorityQueue<int, int>(Comparer<int>.Default);",
+        "var pq = new PriorityQueue<int, int>(Comparer<int>.Create((a, b) => a.CompareTo(b)));",
+        "var pq = new PriorityQueue<int, int>(Comparer<int>.Create((a, b) => a - b));"
+      ],
+      "explanation": "Reversing the comparison makes bigger priorities count as \"smaller\", so they come out first. `Comparer<int>.Default` and `a.CompareTo(b)` are the normal min-heap, and `a - b` is the same min-heap ordering that can also overflow for extreme values. Enqueueing with priority `-x` is the other common trick."
+    },
+    {
+      "id": "cs-collections-0018",
+      "type": "concept",
+      "topic": "csharp/collections",
+      "difficulty": 2,
+      "tags": ["dictionary", "counting", "leetcode"],
+      "prompt": "Which method makes `counts[c] = counts.???(c) + 1;` a one-line frequency count, returning 0 when the key isn't in the `Dictionary<char, int>` yet?",
+      "answer": "GetValueOrDefault",
+      "accepted": ["GetValueOrDefault(c)"],
+      "distractors": ["TryGetValue", "ContainsKey", "GetOrAdd"],
+      "explanation": "`GetValueOrDefault` (an extension for dictionaries since .NET Core 2.0) returns `default(int)` = 0 for a missing key, so the indexer then adds or overwrites. Reading `counts[c]` directly throws `KeyNotFoundException` for a new key; `GetOrAdd` belongs to `ConcurrentDictionary`. For pure lowercase letters, an `int[26]` indexed by `c - 'a'` is faster still."
+    },
+    {
+      "id": "cs-collections-0019",
+      "type": "predict-output",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["list", "reverse", "linq", "in-place"],
+      "prompt": "What does this program print?",
+      "code": "var list = new List<int> { 1, 2, 3 };\nlist.Reverse();\nConsole.WriteLine(string.Join(\",\", list));\n\nIEnumerable<int> seq = list;\nvar reversed = seq.Reverse();\nConsole.WriteLine(string.Join(\",\", list) + \" \" + string.Join(\",\", reversed));",
+      "answer": "3,2,1\n3,2,1 1,2,3",
+      "distractors": ["1,2,3\n1,2,3 3,2,1", "3,2,1\n1,2,3 1,2,3", "3,2,1\n3,2,1 3,2,1"],
+      "explanation": "`List<T>.Reverse()` is an instance method that reverses *in place* and returns nothing. Through `IEnumerable<int>`, `Reverse()` is LINQ's version: it leaves the list alone and returns a new reversed sequence. Mixing the two up (e.g. `var r = list.Reverse();` won't even compile) is a common LeetCode slip."
+    },
+    {
+      "id": "cs-collections-0020",
+      "type": "predict-output",
+      "topic": "csharp/collections",
+      "difficulty": 2,
+      "tags": ["arrays", "multidimensional", "grid", "leetcode"],
+      "prompt": "What does this program print?",
+      "code": "var grid = new int[2, 3];\nConsole.WriteLine(grid.Length + \" \" + grid.GetLength(0) + \" \" + grid.GetLength(1));\n\nint[][] jagged = new int[2][];\nConsole.WriteLine(jagged[0] == null);",
+      "answer": "6 2 3\nTrue",
+      "distractors": ["2 2 3\nTrue", "6 3 2\nFalse", "2 2 3\nFalse"],
+      "explanation": "For a rectangular `int[,]`, `Length` is the total number of cells (2 × 3 = 6) and `GetLength(d)` gives each dimension: rows, then columns. A jagged `int[][]` is an array of arrays whose rows start as `null` until you create them. LeetCode passes grids as jagged arrays, so use `grid.Length` for rows and `grid[0].Length` for columns."
+    },
+    {
+      "id": "cs-collections-0021",
+      "type": "concept",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["list", "queue", "big-o", "bfs", "leetcode"],
+      "prompt": "A BFS takes the next node with `list[0]` then `list.RemoveAt(0)` on a `List<T>`. What does this cost over n nodes, and what should it use instead?",
+      "answer": "O(n²) in total, because each RemoveAt(0) shifts every remaining item; use a Queue<T>, whose Dequeue is O(1).",
+      "distractors": [
+        "O(n) in total; List<T>.RemoveAt is O(1) at any index, so it's fine.",
+        "O(n log n); use a SortedSet<T> to keep the nodes ordered.",
+        "O(n²); use a Stack<T>, whose Pop is O(1)."
+      ],
+      "recall": "self",
+      "explanation": "`List<T>` is an array underneath, so removing from the front moves all the others down: O(n) each, O(n²) overall. `Queue<T>` is a circular buffer with O(1) `Enqueue`/`Dequeue`. A `Stack<T>` is also O(1) but pops the newest node, which turns BFS into DFS."
+    },
+    {
+      "id": "cs-collections-0022",
+      "type": "predict-output",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["binary-search", "arrays", "insertion-point", "leetcode"],
+      "prompt": "What does this program print?",
+      "code": "int[] a = { 1, 3, 5, 7 };\nint i = Array.BinarySearch(a, 4);\nConsole.WriteLine(i);\nConsole.WriteLine(~i);",
+      "answer": "-3\n2",
+      "distractors": ["-1\n0", "-2\n1", "2\n-3"],
+      "explanation": "When the value isn't found, `Array.BinarySearch` (and `List<T>.BinarySearch`) returns the bitwise complement of the index where it *would* go. 4 belongs at index 2, and `~2` is -3. Apply `~` again to get the insertion point back: a ready-made lower bound for \"search insert position\" problems."
+    },
+    {
+      "id": "cs-collections-0023",
+      "type": "concept",
+      "topic": "csharp/collections",
+      "difficulty": 2,
+      "tags": ["hashset", "choosing-a-collection", "leetcode"],
+      "prompt": "Which `HashSet<T>` method adds an item and returns `false` if it was already there, so \"have I seen this before?\" is one call?",
+      "answer": "Add",
+      "accepted": ["HashSet.Add", "set.Add"],
+      "distractors": ["Contains", "TryAdd", "Push"],
+      "explanation": "`HashSet<T>.Add` returns a bool: true if the item was new, false if it was a duplicate, so `if (!seen.Add(x)) return true;` solves \"contains duplicate\" in one O(n) pass. Calling `Contains` and then `Add` hashes twice. `TryAdd` exists on `Dictionary`, not `HashSet`."
+    },
+    {
+      "id": "cs-collections-0024",
+      "type": "predict-output",
+      "topic": "csharp/collections",
+      "difficulty": 3,
+      "tags": ["sorting", "comparison", "tuples", "leetcode"],
+      "prompt": "What does this program print?",
+      "code": "var people = new List<(string Name, int Age)> { (\"Cy\", 30), (\"Al\", 25), (\"Bo\", 30) };\npeople.Sort((x, y) => x.Age != y.Age ? y.Age.CompareTo(x.Age) : x.Name.CompareTo(y.Name));\nConsole.WriteLine(string.Join(\" \", people.Select(p => p.Name)));",
+      "answer": "Bo Cy Al",
+      "distractors": ["Al Bo Cy", "Cy Bo Al", "Al Cy Bo"],
+      "explanation": "The comparison sorts by age *descending* (`y` compared to `x`), then by name ascending to break ties: the 30s first (Bo before Cy), then Al. Swapping the arguments to `CompareTo` is how you flip one key's direction inside a single `Comparison<T>`."
     }
   ]
 }

@@ -22,7 +22,11 @@ public sealed record StateDto(
     FinishedDto? Finished);
 
 /// <param name="SavedFilter">The last filter chosen (in the app or here), to preselect in the picker.</param>
-public sealed record HomeDto(bool HasQuestions, int DueReviews, int NewAvailable, string? NextReview, FilterDto SavedFilter, string? Message);
+/// <param name="LearnMore">Offer to go past today's new-question limit; null when no unseen questions are left.</param>
+public sealed record HomeDto(bool HasQuestions, int DueReviews, int NewAvailable, string? NextReview, FilterDto SavedFilter, string? Message, LearnMoreDto? LearnMore = null);
+
+/// <summary>"Learn N more new": start with this filter and moreNew = true. Label describes the filter (null = everything).</summary>
+public sealed record LearnMoreDto(int Count, FilterDto Filter, string? Label);
 
 public sealed record SessionDto(int Position, int Total, int Answered, int Correct, string Description);
 
@@ -140,7 +144,7 @@ public sealed record RunDto(
 /// <summary>The question just answered: when it comes back.</summary>
 public sealed record CompletedDto(string QuestionId, bool Correct, string NextReview, string NextMode);
 
-public sealed record FinishedDto(int Answered, int Correct, string? NextReview);
+public sealed record FinishedDto(int Answered, int Correct, string? NextReview, LearnMoreDto? LearnMore = null);
 
 public sealed record StatsDto(
     int CurrentStreak,
@@ -165,7 +169,8 @@ public sealed record TopicDto(string Topic, int Questions, int Seen, int Mature,
 public sealed record LeechDto(string Id, string Prompt, int Wrong, int Attempts);
 
 // Request bodies.
-public sealed record StartRequest(FilterDto? Filter);
+/// <param name="MoreNew">Go past today's new-question limit by one batch.</param>
+public sealed record StartRequest(FilterDto? Filter, bool MoreNew = false);
 public sealed record ChoiceRequest(string QuestionId, int Index);
 public sealed record TypedRequest(string QuestionId, string Text);
 public sealed record CodeRequest(string QuestionId, string Code);

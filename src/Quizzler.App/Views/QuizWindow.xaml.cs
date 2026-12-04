@@ -111,6 +111,7 @@ public partial class QuizWindow : Window
             },
 
             QuizMode.Finished or QuizMode.Empty when e.Key is Key.Enter or Key.Escape => Do(Close),
+            QuizMode.Finished or QuizMode.Empty when e.Key is Key.L && vm.CanLearnMore => Do(vm.LearnMore),
             _ => false,
         };
     }

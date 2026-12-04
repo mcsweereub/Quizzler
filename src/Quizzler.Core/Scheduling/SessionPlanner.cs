@@ -16,12 +16,17 @@ public sealed record SessionItem(Question Question, CardState Card, bool IsNew)
     public CardStage Stage => Card.Stage;
 }
 
-public sealed record SessionPlan(IReadOnlyList<SessionItem> Items, int DueReviews, int NewCards)
+/// <param name="MoreNew">Unseen questions (matching the filter) left out because of the new-per-day limit: what
+/// "learn more new questions" can add.</param>
+public sealed record SessionPlan(IReadOnlyList<SessionItem> Items, int DueReviews, int NewCards, int MoreNew = 0)
 {
     public bool IsEmpty => Items.Count == 0;
 }
 
-/// <summary>Decides what to ask right now: every due review, plus new questions up to today's limit.</summary>
+/// <summary>
+/// Decides what to ask right now: every due review, plus new questions up to today's limit. The limit only paces
+/// studying: <c>extraNew</c> goes past it (the "learn more new questions" button), as often as the user wants.
+/// </summary>
 public static class SessionPlanner
 {
     /// <param name="filter">Limits the session to some kinds of question / one answer style. The new-per-day allowance
@@ -31,7 +36,8 @@ public static class SessionPlanner
         IReadOnlyCollection<CardState> cards,
         StudySettings settings,
         DateTimeOffset now,
-        SessionFilter? filter = null)
+        SessionFilter? filter = null,
+        int extraNew = 0)
     {
         filter ??= SessionFilter.Everything;
         var questionsById = questions.ToDictionary(q => q.Id);
@@ -46,19 +52,24 @@ public static class SessionPlanner
             .ToList();
 
         var introducedToday = cards.Count(c => c.FirstReviewedAt >= dayStart);
-        var newAllowance = Math.Max(0, settings.NewPerDay - introducedToday);
+        var newAllowance = Math.Max(0, settings.NewPerDay - introducedToday) + Math.Max(0, extraNew);
 
         var seen = cards.Select(c => c.QuestionId).ToHashSet();
-        var fresh = questions
+        var unseen = questions
             .Where(q => !seen.Contains(q.Id) && filter.Includes(q) && filter.AllowsStage(q, CardStage.MultipleChoice, isNew: true))
             .OrderBy(q => q.Difficulty)
             .ThenBy(q => q.Id, StringComparer.Ordinal)
+            .ToList();
+        var fresh = unseen
             .Take(newAllowance)
             .Select(q => new SessionItem(q, ReviewEngine.NewCard(q.Id), IsNew: true))
             .ToList();
 
-        return new SessionPlan([.. due, .. fresh], due.Count, fresh.Count);
+        return new SessionPlan([.. due, .. fresh], due.Count, fresh.Count, unseen.Count - fresh.Count);
     }
+
+    /// <summary>How many new questions one "learn more" adds: a day's worth (10 if the daily limit is 0).</summary>
+    public static int MoreNewBatch(StudySettings settings) => settings.NewPerDay > 0 ? settings.NewPerDay : 10;
 
     public static DateTimeOffset StartOfStudyDay(DateTimeOffset now, int rolloverHour)
     {

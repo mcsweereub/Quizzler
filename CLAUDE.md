@@ -15,8 +15,9 @@ src/Quizzler.CodeRunner  Roslyn: compiles + runs C# snippets; ContentVerifier ch
                          a 10 s limit, so endless loops / stack overflows / Environment.Exit can't hurt the app.
 src/Quizzler.Sandbox     Tiny exe (no deps) that loads one compiled exercise and runs it. Referenced by CodeRunner
                          so it's copied next to the app, the CLI and the tests. Not a security boundary.
-src/Quizzler.Ai          Optional Claude features: "explain my mistake" (MistakePrompt builds the prompt, pure;
-                         ClaudeMistakeExplainer streams from the Anthropic C# SDK, model claude-opus-5-5, low effort,
+src/Quizzler.Ai          Optional Claude features: in-depth explanations of any answer, right or wrong, with a code demo
+                         (MistakePrompt builds the prompt, pure;
+                         ClaudeMistakeExplainer streams from the Anthropic C# SDK, model claude-opus-5-5, medium effort,
                          server-side fallbacks). ApiKeyStore: ANTHROPIC_API_KEY env var, else a key saved in
                          Settings, DPAPI-encrypted per Windows user in the settings table.
 src/Quizzler.Data        SQLite store (QuizDatabase implements Core's IQuizStore). Imported questions,
@@ -51,7 +52,10 @@ tools/                   install.ps1 / uninstall.ps1 (per-user install), make-ic
 - Coding exercises: `CodeEditor` (editable AvalonEdit) → Run (Ctrl+Enter) → `ExerciseRunner`. Unlimited runs; passing
   first time = Right, after failed runs = Hard (compile errors don't count). Unsubmitted code is kept as a draft in
   settings (`draft:<question id>`, shared with the CLI). Events: `exercise_run`, `explanation_requested`.
-- Explain my mistake: button / X after a wrong answer. No key → points to Settings → Claude.
+- Ask Claude: button / X after any answer (right or wrong). The reply is markdown with fenced code blocks (a demo
+  and maybe an ASCII diagram); `Views/MarkdownView` renders them as highlighted CodeViewers. No key → Settings → Claude.
+- New-per-day only paces studying: the finished/empty screen offers "Learn N more new" (`QuizService.PlanSession(filter,
+  moreNew: true)`, a day's batch past the limit, as often as wanted). Same in the hub and `quizzler quiz --more-new`.
 - `StartupRegistration`: HKCU Run key. **Dev builds (running from bin\Debug|Release) never touch it
   automatically**; only an installed copy enables it on first run.
 - `BundledContent` (in Quizzler.Data; the app's `Services/BundledContent` just logs): imports content shipped next to

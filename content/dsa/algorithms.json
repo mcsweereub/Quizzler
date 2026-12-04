@@ -147,6 +147,102 @@
       "accepted": ["Mergesort"],
       "distractors": ["Quicksort", "Heapsort", "Insertion sort"],
       "explanation": "Merge sort always halves the input and merges in linear time, using a buffer. Quicksort is O(n²) in its worst case; heapsort is O(n log n) and in place but not stable."
+    },
+    {
+      "id": "dsa-algorithms-0013",
+      "type": "concept",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["prefix-sum", "arrays", "leetcode"],
+      "prompt": "Which technique precomputes running totals once in O(n) so the sum of any range `nums[i..j]` can be answered in O(1)?",
+      "answer": "Prefix sums",
+      "accepted": ["prefix sum", "prefix sum array", "cumulative sums", "cumulative sum", "running sums", "running sum"],
+      "distractors": ["Sliding window", "Two pointers", "Memoisation"],
+      "explanation": "With `prefix[k]` = sum of the first k items, `sum(i..j) = prefix[j + 1] - prefix[i]`. A sliding window also tracks sums, but only for a window that moves forward, and it breaks when values can be negative. Prefix sums plus a dictionary of seen sums is the classic answer to \"count subarrays summing to k\"."
+    },
+    {
+      "id": "dsa-algorithms-0014",
+      "type": "concept",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["monotonic-stack", "stack", "leetcode"],
+      "prompt": "Which technique answers \"for each day, how many days until a warmer one?\" in O(n), keeping a stack of indices whose temperatures are decreasing from bottom to top?",
+      "answer": "Monotonic stack",
+      "accepted": ["monotone stack", "monotonic decreasing stack", "decreasing stack"],
+      "distractors": ["Sliding window", "Min-heap", "Two pointers"],
+      "explanation": "Each new temperature pops every colder day off the stack (their answer is now known), then pushes itself. Every index is pushed and popped at most once, so it's O(n) instead of the O(n²) \"scan ahead from each day\". The same pattern solves \"next greater element\" and \"largest rectangle in a histogram\"."
+    },
+    {
+      "id": "dsa-algorithms-0015",
+      "type": "predict-output",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["two-pointers", "in-place", "arrays", "leetcode"],
+      "prompt": "This removes duplicates from a sorted array in place. What does it print?",
+      "code": "int[] a = { 1, 1, 2, 3, 3 };\nint k = 1;\nfor (int i = 1; i < a.Length; i++)\n    if (a[i] != a[k - 1]) a[k++] = a[i];\nConsole.WriteLine(k + \": \" + string.Join(\",\", a));",
+      "answer": "3: 1,2,3,3,3",
+      "distractors": ["3: 1,2,3", "3: 1,2,3,0,0", "5: 1,1,2,3,3"],
+      "explanation": "`k` is the write pointer: each new value is copied to `a[k]`, so the first 3 slots end up 1, 2, 3. Arrays can't shrink, and nothing clears the tail, so the old values 3, 3 are still there. That's why LeetCode asks you to *return* k and only checks the first k items."
+    },
+    {
+      "id": "dsa-algorithms-0016",
+      "type": "concept",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["linked-list", "fast-slow-pointers", "cycle-detection", "leetcode"],
+      "prompt": "Which technique detects a cycle in a linked list using O(1) extra memory, by moving one pointer one step and another two steps at a time?",
+      "answer": "Floyd's cycle detection",
+      "accepted": ["floyd", "floyd's algorithm", "fast and slow pointers", "tortoise and hare", "floyd's tortoise and hare", "slow and fast pointers"],
+      "distractors": ["A HashSet of visited nodes", "Reversing the list", "Binary search on the nodes"],
+      "explanation": "If there's a cycle, the fast pointer laps the slow one and they meet; if not, the fast one reaches null. A `HashSet` of visited nodes also works, but it's O(n) memory. Fast/slow pointers also find the middle of a list in one pass (when fast reaches the end, slow is halfway)."
+    },
+    {
+      "id": "dsa-algorithms-0017",
+      "type": "concept",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["heap", "top-k", "priority-queue", "leetcode"],
+      "prompt": "To find the k-th largest of n numbers in O(n log k), what do you keep as you scan?",
+      "answer": "A min-heap of size k",
+      "accepted": ["min heap of size k", "min-heap size k", "a size k min heap", "min heap with k items"],
+      "distractors": ["A max-heap of size k", "A min-heap of all n numbers", "A sorted list of all n numbers"],
+      "explanation": "Push each number, and pop whenever the heap grows past k: the smallest of the current top k is thrown out. At the end the heap holds the k largest and its root is the k-th largest. A max-heap of size k would keep the k *smallest*, and holding all n costs O(n log n)."
+    },
+    {
+      "id": "dsa-algorithms-0018",
+      "type": "predict-output",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["arrays", "rotation", "in-place", "leetcode"],
+      "prompt": "This is the three-reversal trick for rotating an array. What does it print?",
+      "code": "int[] a = { 1, 2, 3, 4, 5 };\nint k = 2;\nArray.Reverse(a);\nArray.Reverse(a, 0, k);\nArray.Reverse(a, k, a.Length - k);\nConsole.WriteLine(string.Join(\",\", a));",
+      "answer": "4,5,1,2,3",
+      "distractors": ["3,4,5,1,2", "5,4,1,2,3", "2,1,5,4,3"],
+      "explanation": "Reversing everything gives 5,4,3,2,1; reversing the first k gives 4,5,3,2,1; reversing the rest gives 4,5,1,2,3: a rotation *right* by k, in place with O(1) extra memory. 3,4,5,1,2 is the left rotation. `Array.Reverse(array, index, length)` takes a length, not an end index."
+    },
+    {
+      "id": "dsa-algorithms-0019",
+      "type": "predict-output",
+      "topic": "dsa/algorithms",
+      "difficulty": 2,
+      "tags": ["two-pointers", "swap", "tuples", "strings", "leetcode"],
+      "prompt": "What does this program print?",
+      "code": "char[] s = \"racecar!\".ToCharArray();\nfor (int i = 0, j = s.Length - 1; i < j; i++, j--)\n    (s[i], s[j]) = (s[j], s[i]);\nConsole.WriteLine(new string(s));",
+      "answer": "!racecar",
+      "distractors": ["racecar!", "!rac ecar", "rac!ecar"],
+      "explanation": "Two pointers from both ends swap until they meet, reversing the array in place. The tuple swap `(a, b) = (b, a)` needs no temp variable. Strings are immutable, so you convert to `char[]`, change it, and build a new string with `new string(chars)`."
+    },
+    {
+      "id": "dsa-algorithms-0020",
+      "type": "concept",
+      "topic": "dsa/algorithms",
+      "difficulty": 3,
+      "tags": ["choosing-a-collection", "leetcode", "patterns"],
+      "prompt": "A LeetCode problem asks for the minimum number of steps from a start cell to a target in a grid where each move costs 1. Which search, with which collection?",
+      "answer": "Breadth-first search with a Queue<T>",
+      "accepted": ["bfs with a queue", "bfs", "breadth first search", "bfs queue", "breadth-first search"],
+      "distractors": ["Depth-first search with a Stack<T>", "Greedy: always step to the neighbour closest to the target", "Binary search on the grid"],
+      "explanation": "With equal step costs, BFS visits cells in order of distance, so the first time it reaches the target is the shortest path. DFS finds *a* path, not the shortest, and greedy stepping gets stuck behind walls. Dijkstra (with a `PriorityQueue`) gives the same answer, but its heap is only needed when moves have different costs."
     }
   ]
 }

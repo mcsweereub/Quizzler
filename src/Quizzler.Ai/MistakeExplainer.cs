@@ -8,7 +8,7 @@ namespace Quizzler.Ai;
 /// <summary>A failure the user should see (bad key, no network, rate limit), with a message written for them.</summary>
 public sealed class ExplainException(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>Streams Claude's explanation of a wrong answer. One request per click; nothing is stored.</summary>
+/// <summary>Streams Claude's in-depth explanation of an answered card. One request per click; nothing is stored.</summary>
 public interface IMistakeExplainer
 {
     IAsyncEnumerable<string> ExplainAsync(MistakeRequest request, CancellationToken cancellationToken = default);
@@ -26,8 +26,8 @@ public sealed class ClaudeMistakeExplainer(string apiKey, string? baseUrl = null
         {
             Model = Model,
             MaxTokens = 8000,
-            // A short explanation doesn't need deep thinking; low effort keeps the wait short.
-            OutputConfig = new BetaOutputConfig { Effort = Effort.Low },
+            // An in-depth explanation with a correct demo needs some thought; medium keeps the wait reasonable.
+            OutputConfig = new BetaOutputConfig { Effort = Effort.Medium },
             // If a safety classifier declines (unlikely for flashcards), the API retries on a fallback model in the same call.
             Betas = ["server-side-fallback-2026-07-01"],
             Fallbacks = new Default(),

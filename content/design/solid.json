@@ -76,6 +76,152 @@
       ],
       "recall": "self",
       "explanation": "You can inject a concrete `SqlRepository` (injection without inversion), or depend on `IRepository` but `new` it up via a factory (inversion without a DI container). The two are usually used together, which is why they get confused."
+    },
+    {
+      "id": "design-solid-0007",
+      "type": "predict-output",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "lsp", "inheritance"],
+      "prompt": "`Square` keeps its sides equal by overriding the setters. What does this print?",
+      "code": "Rectangle r = new Square();\nr.Width = 5;\nr.Height = 4;\nConsole.WriteLine(r.Width * r.Height);\n\nclass Rectangle\n{\n    public virtual int Width { get; set; }\n    public virtual int Height { get; set; }\n}\n\nclass Square : Rectangle\n{\n    public override int Width { set { base.Width = value; base.Height = value; } }\n    public override int Height { set { base.Width = value; base.Height = value; } }\n}",
+      "answer": "16",
+      "distractors": ["20", "25", "Compile error"],
+      "explanation": "Setting `Height = 4` on a `Square` also sets `Width` to 4, so the area is 16. Code written against `Rectangle` expects 20, which is the Liskov Substitution violation: a `Square` can't stand in for a `Rectangle` whose sides change independently. Overriding only the setters compiles fine because the base getters are inherited."
+    },
+    {
+      "id": "design-solid-0008",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "lsp", "isp"],
+      "prompt": "`Penguin : Bird` overrides `Fly()` to throw `NotSupportedException`, and code that loops over a `List<Bird>` calling `Fly()` now crashes. What is the usual design fix?",
+      "answer": "Split the abstraction: move Fly into a separate interface or subclass (e.g. IFlyingBird) that only flying birds implement, so Penguin never promises to fly and the loop takes a list of IFlyingBird.",
+      "distractors": [
+        "Catch NotSupportedException around every Fly() call so a penguin is skipped.",
+        "Add an abstract CanFly property to Bird and check it before calling Fly().",
+        "Make Penguin's Fly() an empty method so it silently does nothing."
+      ],
+      "recall": "self",
+      "explanation": "The base type promised something not every subtype can do, which breaks Liskov Substitution. Narrowing the promise (Interface Segregation) fixes it at compile time. A `CanFly` flag or try/catch pushes type checks onto every caller, and an empty `Fly()` hides the bug instead of fixing it."
+    },
+    {
+      "id": "design-solid-0009",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 4,
+      "tags": ["solid", "lsp", "design-by-contract"],
+      "prompt": "Under the Liskov Substitution Principle, what must an override never do to the preconditions of the base method (what it requires from callers)?",
+      "answer": "Strengthen them",
+      "accepted": ["make them stronger", "tighten them", "strengthen", "make them stricter"],
+      "distractors": ["Weaken them", "Relax them for null inputs", "Move them into the constructor"],
+      "explanation": "A subtype may accept *more* than the base (weaker preconditions) and promise *more* (stronger postconditions), but never less. If `Account.Withdraw` accepts any positive amount and an override rejects amounts over 500, callers written for `Account` break: that's a strengthened precondition."
+    },
+    {
+      "id": "design-solid-0010",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 2,
+      "tags": ["solid", "ocp", "type-checks"],
+      "prompt": "An `AreaCalculator` has `if (shape is Circle c) ... else if (shape is Square s) ...`, and every new shape means editing it. Which SOLID principle does this break?",
+      "answer": "Open/Closed Principle",
+      "accepted": ["open closed principle", "open-closed principle", "open/closed", "open closed", "ocp"],
+      "distractors": ["Liskov Substitution Principle", "Interface Segregation Principle", "Single Responsibility Principle"],
+      "explanation": "Adding a shape forces a change to existing, tested code, so the calculator isn't closed for modification. Giving each shape its own `Area()` (polymorphism) lets new shapes be added without touching it. The type checks *smell* like an LSP issue, but the subtypes themselves behave correctly."
+    },
+    {
+      "id": "design-solid-0011",
+      "type": "pick-the-code",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "ocp", "strategy"],
+      "prompt": "Which version lets a new kind of discount be added without editing `Checkout`?",
+      "answer": "public interface IDiscount { decimal Apply(decimal total); }\n\npublic class Checkout(IEnumerable<IDiscount> discounts)\n{\n    public decimal Total(decimal subtotal) =>\n        discounts.Aggregate(subtotal, (t, d) => d.Apply(t));\n}",
+      "distractors": [
+        "public enum DiscountKind { None, Student, Seasonal }\n\npublic class Checkout\n{\n    public decimal Total(decimal subtotal, DiscountKind kind) => kind switch\n    {\n        DiscountKind.Student => subtotal * 0.9m,\n        DiscountKind.Seasonal => subtotal - 5m,\n        _ => subtotal,\n    };\n}",
+        "public abstract class Discount { }\npublic class StudentDiscount : Discount { }\npublic class SeasonalDiscount : Discount { }\n\npublic class Checkout\n{\n    public decimal Total(decimal subtotal, Discount d) => d switch\n    {\n        StudentDiscount => subtotal * 0.9m,\n        SeasonalDiscount => subtotal - 5m,\n        _ => subtotal,\n    };\n}",
+        "public class Checkout\n{\n    public virtual decimal Total(decimal subtotal, string code)\n    {\n        if (code == \"STUDENT\") return subtotal * 0.9m;\n        if (code == \"SEASONAL\") return subtotal - 5m;\n        return subtotal;\n    }\n}"
+      ],
+      "explanation": "Each discount is its own `IDiscount` class, so a new one is a new class plus a registration, and `Checkout` never changes (Open/Closed). The class-hierarchy version looks object-oriented, but the `switch` on type still has to grow for every new discount, and so do the enum and string versions."
+    },
+    {
+      "id": "design-solid-0012",
+      "type": "pick-the-code",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "dip", "abstractions"],
+      "prompt": "Which `OrderService` follows the Dependency Inversion Principle?",
+      "answer": "public interface IOrderRepository { IReadOnlyList<Order> ForCustomer(int customerId); }\n\npublic class OrderService(IOrderRepository orders)\n{\n    public decimal Total(int customerId) =>\n        orders.ForCustomer(customerId).Sum(o => o.Amount);\n}",
+      "distractors": [
+        "public class OrderService(SqlOrderRepository orders)\n{\n    public decimal Total(int customerId) =>\n        orders.ForCustomer(customerId).Sum(o => o.Amount);\n}",
+        "public class OrderService\n{\n    private readonly IOrderRepository _orders = new SqlOrderRepository();\n\n    public decimal Total(int customerId) =>\n        _orders.ForCustomer(customerId).Sum(o => o.Amount);\n}",
+        "public interface IOrderRepository { SqlDataReader ForCustomer(int customerId); }\n\npublic class OrderService(IOrderRepository orders)\n{\n    public decimal Total(int customerId)\n    {\n        using var r = orders.ForCustomer(customerId);\n        decimal sum = 0;\n        while (r.Read()) sum += r.GetDecimal(1);\n        return sum;\n    }\n}"
+      ],
+      "explanation": "The service depends only on an abstraction shaped around what *it* needs (domain `Order`s), and something outside supplies the implementation. Taking `SqlOrderRepository` is injection without inversion; `new SqlOrderRepository()` hides a concrete dependency behind an interface-typed field; and an interface returning `SqlDataReader` leaks the low-level detail, so the service still depends on SQL."
+    },
+    {
+      "id": "design-solid-0013",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 4,
+      "tags": ["solid", "srp", "actors"],
+      "prompt": "Robert C. Martin restated the Single Responsibility Principle as \"a module should be responsible to one, and only one, ___\". What fills the gap?",
+      "answer": "actor",
+      "accepted": ["stakeholder", "one actor", "group of users", "user group", "actors"],
+      "distractors": ["method", "layer", "data type"],
+      "explanation": "A \"reason to change\" is a person or group whose requirements drive changes. If a `PayCalculator` serves both finance (tax rules) and HR (overtime policy), a change for one can break the other, so split by actor. It's not \"does one thing\": a class can have many methods that all serve the same actor."
+    },
+    {
+      "id": "design-solid-0014",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "isp", "read-only"],
+      "prompt": "A method only reads its input, so it takes `IReadOnlyList<T>` instead of `List<T>`, and callers can pass arrays or lists without letting it modify them. Which SOLID principle is this applying?",
+      "answer": "Interface Segregation Principle",
+      "accepted": ["interface segregation", "isp"],
+      "distractors": ["Liskov Substitution Principle", "Dependency Inversion Principle", "Open/Closed Principle"],
+      "explanation": "The method depends only on the narrow slice of `List<T>` it actually uses (`Count` and the indexer), not on `Add`, `Remove` and friends. That's Interface Segregation from the client's side. It also makes the method accept more types, which is a nice side effect rather than the principle itself."
+    },
+    {
+      "id": "design-solid-0015",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "dip", "testing", "time"],
+      "prompt": "Which built-in .NET 8 abstraction do you inject instead of calling `DateTime.UtcNow` directly, so tests can control the current time?",
+      "answer": "TimeProvider",
+      "accepted": ["System.TimeProvider"],
+      "distractors": ["IClock", "IDateTimeProvider", "Stopwatch"],
+      "explanation": "`TimeProvider` (abstract class, .NET 8) has `GetUtcNow()` and timer creation; production uses `TimeProvider.System` and tests use `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing. Calling `DateTime.UtcNow` is a hidden dependency on a concrete clock; `IClock` and `IDateTimeProvider` are common hand-written or NodaTime names, not the BCL type."
+    },
+    {
+      "id": "design-solid-0016",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "yagni", "over-engineering"],
+      "prompt": "What's the cost of applying SOLID too eagerly, and when is an extra abstraction worth adding?",
+      "answer": "Needless indirection: interfaces with one implementation, factories and layers nobody needs make code harder to read and change. Add the abstraction when there's a real second implementation, a test seam you need, or a change that keeps recurring (YAGNI).",
+      "distractors": [
+        "There is no cost: every class should have an interface from the start so it can be swapped later.",
+        "Only performance: virtual calls through interfaces are too slow for production code.",
+        "SOLID only applies to frameworks and libraries, never to application code."
+      ],
+      "recall": "self",
+      "explanation": "SOLID principles are tools for managing change, not goals. Speculative generality has a real reading and maintenance cost, while extracting an interface later is a cheap refactoring. Interview answers that show this judgement come across as more senior than reciting the five letters."
+    },
+    {
+      "id": "design-solid-0017",
+      "type": "concept",
+      "topic": "design/solid",
+      "difficulty": 3,
+      "tags": ["solid", "lsp", "collections"],
+      "prompt": "Arrays implement `IList<T>`, but calling `Add` on an `int[]` through an `IList<int>` throws. Which SOLID principle does this famous BCL design break?",
+      "answer": "Liskov Substitution Principle",
+      "accepted": ["liskov substitution", "liskov", "lsp"],
+      "distractors": ["Interface Segregation Principle", "Open/Closed Principle", "Dependency Inversion Principle"],
+      "explanation": "Code that takes `IList<int>` and calls `Add` works for `List<int>` but throws `NotSupportedException` for an array, so the array can't substitute for every `IList<T>`. The root cause is that `IList<T>` is too wide (an ISP problem), which is why `IReadOnlyList<T>` was added in .NET 4.5, but the visible symptom is a broken substitution."
     }
   ]
 }

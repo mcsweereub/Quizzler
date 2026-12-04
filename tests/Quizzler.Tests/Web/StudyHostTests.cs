@@ -69,7 +69,7 @@ public sealed class StudyHostTests : IDisposable
         Assert.Equal("feedback", feedback.Phase);
         Assert.Equal("correct", feedback.Feedback!.State);
         Assert.Equal(correct, feedback.Feedback.CorrectIndex);
-        Assert.False(feedback.Feedback.CanExplain);
+        Assert.True(feedback.Feedback.CanExplain); // Claude explains right answers too
 
         var finished = host.Complete("t-0001", "next");
         Assert.Equal("finished", finished.Phase);
@@ -217,6 +217,51 @@ public sealed class StudyHostTests : IDisposable
         var mc = host.Plan(new FilterDto("mc", []));
         Assert.Equal(1, mc.Total);
         Assert.Equal(0, mc.Kinds.Single(k => k.Key == "sql-exercise").Count);
+    }
+
+    [Fact]
+    public void Learn_more_goes_past_the_daily_new_limit_as_often_as_wanted()
+    {
+        _db.SaveStudySettings(new StudySettings { NewPerDay = 1 });
+        var host = Host(Concept("t-0001"), Concept("t-0002"), Concept("t-0003"));
+
+        AnswerAll(host, host.Start(null));
+        var home = host.End().Home!;
+        Assert.Equal(0, home.NewAvailable);
+        Assert.Equal(1, home.LearnMore!.Count); // a batch is a day's worth
+        Assert.Null(home.LearnMore.Label);
+
+        var finished = AnswerAll(host, host.Start(home.LearnMore.Filter, moreNew: true));
+        Assert.Equal(1, finished.Finished!.Answered);
+        Assert.NotNull(finished.Finished.LearnMore);
+
+        finished = AnswerAll(host, host.Start(finished.Finished.LearnMore!.Filter, moreNew: true));
+        Assert.Null(finished.Finished!.LearnMore); // everything's been seen
+        Assert.Equal(3, _db.GetReviewsSince(DateTimeOffset.UnixEpoch).Count);
+        Assert.Null(_db.GetSetting(StudyHost.SessionFilterKey)); // "learn more" doesn't replace the saved choice
+    }
+
+    [Fact]
+    public void Claude_can_be_asked_about_a_right_answer()
+    {
+        var host = Host(Concept("t-0001"));
+        var state = host.Start(null);
+        host.Choose("t-0001", state.Question!.Options!.ToList().IndexOf("sealed"));
+
+        // No key here, so it stops at the key check: past the old "That answer was right" refusal.
+        var error = Assert.Throws<StudyError>(() => host.PrepareExplain("t-0001"));
+        Assert.Contains("API key", error.Message);
+    }
+
+    private static StateDto AnswerAll(StudyHost host, StateDto state)
+    {
+        while (state.Phase == "question")
+        {
+            var q = state.Question!;
+            host.Choose(q.Id, q.Options!.ToList().IndexOf("sealed"));
+            state = host.Complete(q.Id, "next");
+        }
+        return state;
     }
 
     [Fact]

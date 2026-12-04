@@ -115,7 +115,7 @@ public static class QuizzlerServer
         api.MapPost("/plan", (StudyHost host, FilterDto filter) => host.Plan(filter));
         api.MapGet("/stats", (StudyHost host) => host.GetStats());
 
-        api.MapPost("/session/start", (StudyHost host, StartRequest request) => host.Start(request.Filter));
+        api.MapPost("/session/start", (StudyHost host, StartRequest request) => host.Start(request.Filter, request.MoreNew));
         api.MapPost("/session/end", (StudyHost host) => host.End());
 
         api.MapPost("/answer/choice", (StudyHost host, ChoiceRequest r) => host.Choose(r.QuestionId, r.Index));

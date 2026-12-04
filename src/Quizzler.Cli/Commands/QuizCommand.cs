@@ -33,6 +33,10 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         [Description("mixed (default), mc (only questions at the multiple-choice stage, incl. new) or typed (only learned ones). Coding exercises only come with mixed.")]
         public string? Style { get; set; }
 
+        [CommandOption("--more-new")]
+        [Description("Also learn a batch of new questions past today's new-per-day limit.")]
+        public bool MoreNew { get; set; }
+
         public override ValidationResult Validate()
         {
             if (Style is not null && SessionFilter.ParseStyle(Style) is null)
@@ -62,7 +66,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         var db = _db = QuizDatabase.Open(settings.ResolveDb());
         var service = new QuizService(db) { Client = "cli" };
         var filter = settings.Filter;
-        var plan = service.PlanSession(filter);
+        var plan = service.PlanSession(filter, settings.MoreNew);
 
         if (db.GetActiveQuestions().Count == 0)
         {
@@ -80,6 +84,8 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
             }
             var next = summary.NextDueAt is { } at ? TimeText.Until(at - service.Now) : "when you add more questions";
             AnsiConsole.MarkupLine($"[green]All caught up![/] Next review {next}.");
+            if (summary.MoreNew > 0)
+                AnsiConsole.MarkupLine($"[grey]{summary.MoreNew} question(s) not started yet. Run [yellow]quizzler quiz --more-new[/] to learn {Math.Min(summary.MoreNew, service.MoreNewBatch)} more now.[/]");
             return 0;
         }
 
@@ -236,7 +242,8 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
 
         AnsiConsole.MarkupLine($"[grey]{Format(q.Explanation)}[/]");
 
-        var outcome = FollowUp(q, service, isCorrect, canOverride, explain: isCorrect ? null : new MistakeRequest(q, response ?? "", item.Stage == CardStage.MultipleChoice));
+        var outcome = FollowUp(q, service, isCorrect, canOverride, explain: new MistakeRequest(q, response ?? "", item.Stage == CardStage.MultipleChoice,
+            Verdict: isCorrect ? AnswerState.Correct : AnswerState.Incorrect));
         if (outcome == AnswerOutcome.Right && !isCorrect) isCorrect = true; // overridden
         var updated = service.RecordAnswer(item, outcome, response, stopwatch.Elapsed, grade);
         var nextIn = TimeText.Until(updated.DueAt - service.Now);
@@ -253,7 +260,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         if (isCorrect && !q.IsExercise) parts.Add("[[g]] I guessed");
         if (isCorrect) parts.Add("[[e]] too easy");
         if (canOverride) parts.Add("[[o]] I was actually right");
-        if (explain is not null) parts.Add("[[x]] ask Claude what I got wrong");
+        if (explain is not null) parts.Add(isCorrect ? "[[x]] ask Claude to explain it in depth" : "[[x]] ask Claude what I got wrong, in depth");
         parts.Add("[[f]] flag question");
         AnsiConsole.MarkupLine($"[grey]{string.Join(" · ", parts)}[/]");
 
@@ -282,7 +289,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         return outcome;
     }
 
-    /// <summary>Streams Claude's explanation of the mistake to the terminal.</summary>
+    /// <summary>Streams Claude's in-depth explanation (right or wrong answer) to the terminal.</summary>
     private void Explain(QuizService service, MistakeRequest request)
     {
         var key = new ApiKeyStore(_db.GetSetting, _db.SetOrDeleteSetting).GetKey();
@@ -397,7 +404,8 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         if (!passed) AnsiConsole.Write(CodePanel(q.Answer).BorderColor(Color.Green));
         AnsiConsole.MarkupLine($"[grey]{Format(q.Explanation)}[/]");
 
-        var request = passed ? null : new MistakeRequest(q, response, false, last?.Describe() ?? "They gave up before running the code.");
+        var request = new MistakeRequest(q, response, false, last?.Describe() ?? "They gave up before running the code.",
+            passed ? AnswerState.Correct : AnswerState.Incorrect);
         var outcome = FollowUp(q, service, passed, canOverride: false, request, struggled: failedRuns > 0);
         var updated = service.RecordAnswer(item, outcome, response, stopwatch.Elapsed, passed ? ReviewGrade.Correct : ReviewGrade.Incorrect);
         AnsiConsole.MarkupLine($"[grey]Next time: {TimeText.Until(updated.DueAt - service.Now)}.[/]");

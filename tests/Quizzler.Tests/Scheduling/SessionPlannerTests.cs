@@ -64,6 +64,24 @@ public class SessionPlannerTests
     }
 
     [Fact]
+    public void Extra_new_goes_past_the_daily_limit_and_more_new_counts_what_is_left()
+    {
+        var questions = Enumerable.Range(1, 20).Select(i => Q($"a-{i:0000}")).ToArray();
+        var introducedToday = Enumerable.Range(1, 5)
+            .Select(i => Card($"a-{i:0000}", Now.AddDays(1), firstReviewed: Now.AddHours(-2)))
+            .ToArray();
+        var settings = new StudySettings { NewPerDay = 5 };
+
+        var limited = SessionPlanner.Plan(questions, introducedToday, settings, Now);
+        Assert.True(limited.IsEmpty);
+        Assert.Equal(15, limited.MoreNew);
+
+        var more = SessionPlanner.Plan(questions, introducedToday, settings, Now, extraNew: SessionPlanner.MoreNewBatch(settings));
+        Assert.Equal(["a-0006", "a-0007", "a-0008", "a-0009", "a-0010"], more.Items.Select(i => i.Question.Id));
+        Assert.Equal(10, more.MoreNew);
+    }
+
+    [Fact]
     public void Study_day_starts_at_rollover_hour()
     {
         var at2am = new DateTimeOffset(2026, 11, 18, 2, 0, 0, Offset);

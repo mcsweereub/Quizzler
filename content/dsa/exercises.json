@@ -225,6 +225,138 @@
       ],
       "answer": "public int NumIslands(char[][] grid)\n{\n    int islands = 0;\n    for (int r = 0; r < grid.Length; r++)\n        for (int c = 0; c < grid[r].Length; c++)\n            if (grid[r][c] == '1') { islands++; Sink(grid, r, c); }\n    return islands;\n}\n\nvoid Sink(char[][] grid, int r, int c)\n{\n    var stack = new Stack<(int, int)>();\n    stack.Push((r, c));\n    while (stack.Count > 0)\n    {\n        var (y, x) = stack.Pop();\n        if (y < 0 || x < 0 || y >= grid.Length || x >= grid[y].Length || grid[y][x] != '1') continue;\n        grid[y][x] = '0'; // mark visited\n        stack.Push((y + 1, x)); stack.Push((y - 1, x)); stack.Push((y, x + 1)); stack.Push((y, x - 1));\n    }\n}",
       "explanation": "Scan the grid; each unvisited '1' starts a new island, and a flood fill (DFS or BFS) marks all of its land as visited. O(rows × cols). The diagonal test checks that only four directions connect."
+    },
+    {
+      "id": "dsa-exercises-0013",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 2,
+      "tags": ["arrays", "two-pointers", "in-place"],
+      "prompt": "**Move zeroes.** Move every 0 in `nums` to the end, keeping the other numbers in their original order. Do it in place (no new array) and return `nums`.",
+      "starter": "public int[] MoveZeroes(int[] nums)\n{\n    \n}",
+      "tests": [
+        { "call": "MoveZeroes(new[] { 0, 1, 0, 3, 12 })", "expect": "new[] { 1, 3, 12, 0, 0 }" },
+        { "call": "MoveZeroes(new[] { 0 })", "expect": "new[] { 0 }" },
+        { "call": "MoveZeroes(new[] { 1, 2 })", "expect": "new[] { 1, 2 }" },
+        { "call": "MoveZeroes(new[] { 0, 0, 1 })", "expect": "new[] { 1, 0, 0 }" },
+        { "call": "MoveZeroes(new[] { 4, 0, -1, 0, 0, 5 })", "expect": "new[] { 4, -1, 5, 0, 0, 0 }" }
+      ],
+      "answer": "public int[] MoveZeroes(int[] nums)\n{\n    int write = 0;\n    for (int read = 0; read < nums.Length; read++)\n        if (nums[read] != 0) nums[write++] = nums[read];\n    while (write < nums.Length) nums[write++] = 0;\n    return nums;\n}",
+      "explanation": "A write pointer copies each non-zero forward in order, then the tail is filled with zeros: O(n), O(1) extra. Swapping a zero with the *last* element is also in place but scrambles the order, which the `4, -1, 5` test catches."
+    },
+    {
+      "id": "dsa-exercises-0014",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 2,
+      "tags": ["arrays", "rotation", "in-place", "modulo"],
+      "prompt": "**Rotate array.** Rotate `nums` to the right by `k` steps (k ≥ 0, and it can be larger than the length), in place, and return `nums`. Rotating `[1, 2, 3]` by 1 gives `[3, 1, 2]`.",
+      "starter": "public int[] Rotate(int[] nums, int k)\n{\n    \n}",
+      "tests": [
+        { "call": "Rotate(new[] { 1, 2, 3, 4, 5, 6, 7 }, 3)", "expect": "new[] { 5, 6, 7, 1, 2, 3, 4 }" },
+        { "call": "Rotate(new[] { -1, -100, 3, 99 }, 2)", "expect": "new[] { 3, 99, -1, -100 }" },
+        { "call": "Rotate(new[] { 1, 2 }, 3)", "expect": "new[] { 2, 1 }" },
+        { "call": "Rotate(new[] { 1, 2, 3 }, 0)", "expect": "new[] { 1, 2, 3 }" },
+        { "call": "Rotate(new[] { 1 }, 5)", "expect": "new[] { 1 }" }
+      ],
+      "answer": "public int[] Rotate(int[] nums, int k)\n{\n    k %= nums.Length;\n    Array.Reverse(nums);\n    Array.Reverse(nums, 0, k);\n    Array.Reverse(nums, k, nums.Length - k);\n    return nums;\n}",
+      "explanation": "Reverse the whole array, then the first k, then the rest: O(n) time and O(1) extra memory. The bug most people hit is forgetting `k %= nums.Length`, so `k = 3` on two items reads past the end (the `[1, 2]` test)."
+    },
+    {
+      "id": "dsa-exercises-0015",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 3,
+      "tags": ["arrays", "prefix-product"],
+      "prompt": "**Product of array except self.** Return an array where item i is the product of every number in `nums` except `nums[i]`. Don't use division, and aim for O(n).",
+      "starter": "public int[] ProductExceptSelf(int[] nums)\n{\n    \n}",
+      "tests": [
+        { "call": "ProductExceptSelf(new[] { 1, 2, 3, 4 })", "expect": "new[] { 24, 12, 8, 6 }" },
+        { "call": "ProductExceptSelf(new[] { -1, 1, 0, -3, 3 })", "expect": "new[] { 0, 0, 9, 0, 0 }" },
+        { "call": "ProductExceptSelf(new[] { 2, 3 })", "expect": "new[] { 3, 2 }" },
+        { "call": "ProductExceptSelf(new[] { 0, 0, 5 })", "expect": "new[] { 0, 0, 0 }" }
+      ],
+      "answer": "public int[] ProductExceptSelf(int[] nums)\n{\n    var result = new int[nums.Length];\n    int left = 1;\n    for (int i = 0; i < nums.Length; i++)\n    {\n        result[i] = left;      // product of everything before i\n        left *= nums[i];\n    }\n    int right = 1;\n    for (int i = nums.Length - 1; i >= 0; i--)\n    {\n        result[i] *= right;    // times product of everything after i\n        right *= nums[i];\n    }\n    return result;\n}",
+      "explanation": "Each answer is (product of everything to the left) × (product of everything to the right): one pass forwards, one backwards, O(n). Dividing the total product by `nums[i]` is the tempting shortcut, and it breaks on zeros (the tests with 0)."
+    },
+    {
+      "id": "dsa-exercises-0016",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 3,
+      "tags": ["monotonic-stack", "stack", "arrays"],
+      "prompt": "**Daily temperatures.** For each day in `temperatures`, return how many days you'd wait for a strictly warmer day, or 0 if none comes. Aim for O(n).",
+      "starter": "public int[] DailyTemperatures(int[] temperatures)\n{\n    \n}",
+      "tests": [
+        { "call": "DailyTemperatures(new[] { 73, 74, 75, 71, 69, 72, 76, 73 })", "expect": "new[] { 1, 1, 4, 2, 1, 1, 0, 0 }" },
+        { "call": "DailyTemperatures(new[] { 30, 40, 50, 60 })", "expect": "new[] { 1, 1, 1, 0 }" },
+        { "call": "DailyTemperatures(new[] { 50, 50, 50 })", "expect": "new[] { 0, 0, 0 }" },
+        { "call": "DailyTemperatures(new[] { 90, 60, 30, 95 })", "expect": "new[] { 3, 2, 1, 0 }" }
+      ],
+      "answer": "public int[] DailyTemperatures(int[] temperatures)\n{\n    var result = new int[temperatures.Length];\n    var stack = new Stack<int>(); // indices still waiting, temperatures decreasing\n    for (int i = 0; i < temperatures.Length; i++)\n    {\n        while (stack.Count > 0 && temperatures[stack.Peek()] < temperatures[i])\n        {\n            int day = stack.Pop();\n            result[day] = i - day;\n        }\n        stack.Push(i);\n    }\n    return result;\n}",
+      "explanation": "A monotonic stack holds the days still waiting; each warmer day pops (and answers) all the colder ones, so every index is pushed and popped once: O(n). Using `<=` instead of `<` treats an equal temperature as warmer, which the `50, 50, 50` test catches."
+    },
+    {
+      "id": "dsa-exercises-0017",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 3,
+      "tags": ["prefix-sum", "hashing", "arrays"],
+      "prompt": "**Subarray sum equals K.** Return how many contiguous, non-empty subarrays of `nums` add up to `k`. Values can be negative. Aim for O(n).",
+      "starter": "public int SubarraySum(int[] nums, int k)\n{\n    \n}",
+      "tests": [
+        { "call": "SubarraySum(new[] { 1, 1, 1 }, 2)", "expect": "2" },
+        { "call": "SubarraySum(new[] { 1, 2, 3 }, 3)", "expect": "2" },
+        { "call": "SubarraySum(new[] { 1, -1, 0 }, 0)", "expect": "3" },
+        { "call": "SubarraySum(new[] { 3, 4, 7, 2, -3, 1, 4, 2 }, 7)", "expect": "4" },
+        { "call": "SubarraySum(new[] { -1, -1, 1 }, 0)", "expect": "1" }
+      ],
+      "answer": "public int SubarraySum(int[] nums, int k)\n{\n    var seen = new Dictionary<int, int> { [0] = 1 }; // prefix sum -> how many times\n    int sum = 0, count = 0;\n    foreach (var n in nums)\n    {\n        sum += n;\n        count += seen.GetValueOrDefault(sum - k);\n        seen[sum] = seen.GetValueOrDefault(sum) + 1;\n    }\n    return count;\n}",
+      "explanation": "A subarray ending here sums to k exactly when an earlier prefix sum equals `sum - k`, so count prefix sums in a dictionary as you go: O(n). Two common bugs: forgetting the `[0] = 1` entry (misses subarrays that start at index 0), and using a sliding window, which only works when every value is positive (the negative tests)."
+    },
+    {
+      "id": "dsa-exercises-0018",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 3,
+      "tags": ["heap", "priority-queue", "top-k"],
+      "prompt": "**Kth largest element.** Return the k-th largest number in `nums` (the k-th in sorted descending order, so duplicates count separately). Try for better than sorting: O(n log k).",
+      "starter": "public int FindKthLargest(int[] nums, int k)\n{\n    \n}",
+      "tests": [
+        { "call": "FindKthLargest(new[] { 3, 2, 1, 5, 6, 4 }, 2)", "expect": "5" },
+        { "call": "FindKthLargest(new[] { 3, 2, 3, 1, 2, 4, 5, 5, 6 }, 4)", "expect": "4" },
+        { "call": "FindKthLargest(new[] { 1 }, 1)", "expect": "1" },
+        { "call": "FindKthLargest(new[] { -1, -1 }, 2)", "expect": "-1" },
+        { "call": "FindKthLargest(new[] { 2, 1 }, 1)", "expect": "2" }
+      ],
+      "answer": "public int FindKthLargest(int[] nums, int k)\n{\n    var heap = new PriorityQueue<int, int>(); // min-heap of the k largest so far\n    foreach (var n in nums)\n    {\n        heap.Enqueue(n, n);\n        if (heap.Count > k) heap.Dequeue();\n    }\n    return heap.Peek();\n}",
+      "explanation": "Keep a min-heap of the k largest seen so far; its root is the k-th largest. O(n log k), and O(k) memory. Sorting and indexing also passes in O(n log n). Using a `HashSet` or `Distinct()` to dedupe breaks the `3, 2, 3, ...` test, because duplicates count."
+    },
+    {
+      "id": "dsa-exercises-0019",
+      "type": "write-code",
+      "language": "csharp",
+      "topic": "dsa/exercises",
+      "difficulty": 4,
+      "tags": ["sliding-window", "deque", "linkedlist", "monotonic-queue"],
+      "prompt": "**Sliding window maximum.** A window of size `k` slides over `nums` one step at a time. Return the maximum of each window, left to right. Aim for O(n). (.NET has no deque: `LinkedList<int>` can play that part.)",
+      "starter": "public int[] MaxSlidingWindow(int[] nums, int k)\n{\n    \n}",
+      "tests": [
+        { "call": "MaxSlidingWindow(new[] { 1, 3, -1, -3, 5, 3, 6, 7 }, 3)", "expect": "new[] { 3, 3, 5, 5, 6, 7 }" },
+        { "call": "MaxSlidingWindow(new[] { 1 }, 1)", "expect": "new[] { 1 }" },
+        { "call": "MaxSlidingWindow(new[] { 9, 8, 7, 6 }, 2)", "expect": "new[] { 9, 8, 7 }" },
+        { "call": "MaxSlidingWindow(new[] { 1, -1 }, 1)", "expect": "new[] { 1, -1 }" },
+        { "call": "MaxSlidingWindow(new[] { 4, 2, 12, 3 }, 4)", "expect": "new[] { 12 }" },
+        { "call": "MaxSlidingWindow(new[] { 7, 7, 7, 1 }, 2)", "expect": "new[] { 7, 7, 7 }" }
+      ],
+      "answer": "public int[] MaxSlidingWindow(int[] nums, int k)\n{\n    var result = new int[nums.Length - k + 1];\n    var deque = new LinkedList<int>(); // indices; their values decrease from first to last\n    for (int i = 0; i < nums.Length; i++)\n    {\n        if (deque.Count > 0 && deque.First!.Value <= i - k) deque.RemoveFirst();   // slid out of the window\n        while (deque.Count > 0 && nums[deque.Last!.Value] <= nums[i]) deque.RemoveLast(); // can never be a max again\n        deque.AddLast(i);\n        if (i >= k - 1) result[i - k + 1] = nums[deque.First!.Value];\n    }\n    return result;\n}",
+      "explanation": "Keep indices in a deque with decreasing values: drop the front when it leaves the window, and drop smaller values from the back because a newer, bigger number outlives them. The front is always the window's max, and each index enters and leaves once: O(n). The usual bug is never removing the front once its index has left the window: on falling input nothing gets popped from the back, so a stale maximum stays at the front (the `9, 8, 7, 6` test)."
     }
   ]
 }

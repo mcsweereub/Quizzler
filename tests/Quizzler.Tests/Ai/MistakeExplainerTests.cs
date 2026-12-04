@@ -23,9 +23,20 @@ public class MistakeExplainerTests
 
         Assert.Contains("<code>\nvar a = new P(1);", message);
         Assert.Contains("<correct_answer>\n1\n</correct_answer>", message);
-        Assert.Contains("<their_answer how=\"They picked this option\">\n2\n</their_answer>", message);
+        Assert.Contains("<their_answer how=\"They picked this option\" graded=\"wrong\">\n2\n</their_answer>", message);
         Assert.Contains("P is a struct", message);
         Assert.DoesNotContain("run_result", message);
+        Assert.EndsWith("Explain their mistake in depth, with a demo in code.", message);
+    }
+
+    [Fact]
+    public void A_right_answer_asks_for_an_in_depth_explanation_not_a_mistake()
+    {
+        var message = MistakePrompt.BuildUserMessage(new MistakeRequest(Q, "1", WasMultipleChoice: false, Verdict: Core.Study.AnswerState.Correct));
+
+        Assert.Contains("<their_answer how=\"They typed\" graded=\"right\">\n1\n</their_answer>", message);
+        Assert.EndsWith("They got it right. Explain it in depth, with a demo in code.", message);
+        Assert.Contains("```csharp", MistakePrompt.System); // the demo is asked for in code
     }
 
     [Fact]
@@ -89,7 +100,7 @@ public class MistakeExplainerTests
         var root = json.RootElement;
         Assert.Equal("claude-opus-5-5", root.GetProperty("model").GetString());
         Assert.True(root.GetProperty("stream").GetBoolean());
-        Assert.Equal("low", root.GetProperty("output_config").GetProperty("effort").GetString());
+        Assert.Equal("medium", root.GetProperty("output_config").GetProperty("effort").GetString());
         Assert.Equal("default", root.GetProperty("fallbacks").GetString());
         Assert.False(root.TryGetProperty("thinking", out _));
         Assert.Contains("misconception", root.GetProperty("system").GetString());
