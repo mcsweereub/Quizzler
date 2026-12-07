@@ -15,10 +15,15 @@ src/Quizzler.CodeRunner  Roslyn: compiles + runs C# snippets; ContentVerifier ch
                          a 10 s limit, so endless loops / stack overflows / Environment.Exit can't hurt the app.
 src/Quizzler.Sandbox     Tiny exe (no deps) that loads one compiled exercise and runs it. Referenced by CodeRunner
                          so it's copied next to the app, the CLI and the tests. Not a security boundary.
-src/Quizzler.Ai          Optional Claude features: in-depth explanations of any answer, right or wrong, with a code demo
-                         (MistakePrompt builds the prompt, pure;
-                         ClaudeMistakeExplainer streams from the Anthropic C# SDK, model claude-opus-5-5, medium effort,
-                         server-side fallbacks). ApiKeyStore: ANTHROPIC_API_KEY env var, else a key saved in
+src/Quizzler.Ai          Optional Claude features: an "extended explanation" of any question's concept (never of the user's
+                         answer, so it can be saved and reused) in four bold-labelled sections: Context, Explanation (with a
+                         code demo), Common mistakes, Real-world impact. Follow-ups (ExplainKind: more examples / deeper /
+                         both, with the earlier replies as history). MistakePrompt builds the prompt (pure; asks for runnable
+                         ```csharp / ```sql demos, ```text diagrams). Explainers.Choose picks **Claude Code first** (ClaudeCodeExplainer: the user's local
+                         `claude -p` on their subscription, as MyHub does: no tools, no MCP, no session, in
+                         %LOCALAPPDATA%\Quizzler\claude-sandbox; ClaudeCodeLocator finds claude.exe like MyHub, incl. its
+                         Settings → Claude path; model from HUB_CLAUDE_MODEL), else the API (ClaudeMistakeExplainer, Anthropic
+                         C# SDK, claude-opus-5-5, medium effort). ApiKeyStore: ANTHROPIC_API_KEY env var, else a key saved in
                          Settings, DPAPI-encrypted per Windows user in the settings table.
 src/Quizzler.Data        SQLite store (QuizDatabase implements Core's IQuizStore). Imported questions,
                          cards (progress), review log, flags, settings. Migrations via PRAGMA user_version.
@@ -52,8 +57,12 @@ tools/                   install.ps1 / uninstall.ps1 (per-user install), make-ic
 - Coding exercises: `CodeEditor` (editable AvalonEdit) → Run (Ctrl+Enter) → `ExerciseRunner`. Unlimited runs; passing
   first time = Right, after failed runs = Hard (compile errors don't count). Unsubmitted code is kept as a draft in
   settings (`draft:<question id>`, shared with the CLI). Events: `exercise_run`, `explanation_requested`.
-- Ask Claude: button / X after any answer (right or wrong). The reply is markdown with fenced code blocks (a demo
-  and maybe an ASCII diagram); `Views/MarkdownView` renders them as highlighted CodeViewers. No key → Settings → Claude.
+- Extended explanation (Claude): button / X after any answer (right or wrong), shown in an Expander under the card's
+  explanation. The reply is markdown with fenced code blocks (a demo and maybe an ASCII diagram); `Views/MarkdownView`
+  renders them as highlighted CodeViewers. Uses Claude Code if installed, else the API key (Settings → Claude).
+  **Replies are saved** (`explanations` table, schema v3, keyed on question id + content hash, shared by app, CLI and
+  hub): a question that's been explained shows the saved text collapsed and never calls Claude again (X toggles it).
+  Follow-up buttons, Regenerate and running demos are hub-only so far.
 - New-per-day only paces studying: the finished/empty screen offers "Learn N more new" (`QuizService.PlanSession(filter,
   moreNew: true)`, a day's batch past the limit, as often as wanted). Same in the hub and `quizzler quiz --more-new`.
 - `StartupRegistration`: HKCU Run key. **Dev builds (running from bin\Debug|Release) never touch it
@@ -112,6 +121,17 @@ gets 409 if it's stale), `Dtos.cs`, `ui/` (embedded resources: index.html, app.j
 markdown is HTML-escaped before the `code`/**bold**/*italic*/fence subset is applied). StudyHost mirrors
 `QuizViewModel`'s rules (default outcome, exercise "struggled" after failed runs, drafts in `draft:<id>`, the
 `session_filter` setting). If you change study behaviour in the app, change it here too.
+
+Claude in the hub: StudyHost keeps the current question's explanation thread (first reply, then follow-ups; max
+`MistakePrompt.MaxTurns`; a failed turn can be re-asked; cleared and cancelled when the question changes). The thread
+is loaded from the saved explanations when the question is shown, and each finished reply is saved
+(`QuizDatabase.SaveExplanation`); `POST /api/explain/forget` deletes them (the page's Regenerate). The page shows it as an
+"Extended explanation" drop-down inside the answer card: saved replies start closed, new ones open. `POST
+/api/explain {questionId, kind: first|more-examples|deeper|both}` streams text and keeps writing into the thread if the page
+goes away; the page polls `/api/state` while a turn is running. `POST /api/demo/run` runs a code block from a reply: C# via
+`DemoRunner` (the Sandbox process, 10 s), SQL via `SqlSandbox.RunScript` (in-memory, interrupt timer), one at a time.
+Look: `GET /api/theme` returns MyHub's theme, read-only from MyHub's config.json (`HubTheme`, validated, Midnight
+fallback); app.css uses it as `--hub-*` variables and reloads it when the page becomes visible.
 
 Testing: `tests/Quizzler.Tests/Web` (StudyHost rules, contract helpers, a real loopback server on a free port).
 Headless checks are safe here: run `quizzler-web.exe --port <p> --db <scratch>` with `HUB_TOKEN` set and curl it;

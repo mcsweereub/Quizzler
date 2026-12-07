@@ -1,5 +1,7 @@
+using Quizzler.Ai;
 using Quizzler.Core.Questions;
 using Quizzler.Core.Scheduling;
+using Quizzler.Core.Study;
 using Quizzler.Data;
 using Quizzler.Web;
 
@@ -46,7 +48,7 @@ public sealed class StudyHostTests : IDisposable
     private StudyHost Host(params Question[] questions)
     {
         Import(_db, questions);
-        return new StudyHost(_db, new Random(1));
+        return new StudyHost(_db, new Random(1), _ => (_explainer, _explainer is null ? null : "Fake"));
     }
 
     [Fact]
@@ -69,7 +71,7 @@ public sealed class StudyHostTests : IDisposable
         Assert.Equal("feedback", feedback.Phase);
         Assert.Equal("correct", feedback.Feedback!.State);
         Assert.Equal(correct, feedback.Feedback.CorrectIndex);
-        Assert.True(feedback.Feedback.CanExplain); // Claude explains right answers too
+        Assert.True(feedback.Feedback.Explain.CanAsk); // Claude explains right answers too
 
         var finished = host.Complete("t-0001", "next");
         Assert.Equal("finished", finished.Phase);
@@ -241,16 +243,193 @@ public sealed class StudyHostTests : IDisposable
         Assert.Null(_db.GetSetting(StudyHost.SessionFilterKey)); // "learn more" doesn't replace the saved choice
     }
 
-    [Fact]
-    public void Claude_can_be_asked_about_a_right_answer()
+    private IMistakeExplainer? _explainer = new FakeExplainer();
+
+    private sealed class FakeExplainer : IMistakeExplainer
+    {
+        public List<MistakeRequest> Requests { get; } = [];
+
+        public async IAsyncEnumerable<string> ExplainAsync(MistakeRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            await Task.Yield();
+            yield return $"reply {Requests.Count}";
+        }
+    }
+
+    private static void Answer(StudyHost host, StudyHost.ExplainTurnState turn, string text, string? error = null)
+    {
+        if (text.Length > 0) host.AppendExplain(turn, text);
+        host.FinishExplain("t-0001", turn, error);
+    }
+
+    private StudyHost AnsweredRight()
     {
         var host = Host(Concept("t-0001"));
         var state = host.Start(null);
         host.Choose("t-0001", state.Question!.Options!.ToList().IndexOf("sealed"));
+        return host;
+    }
 
-        // No key here, so it stops at the key check: past the old "That answer was right" refusal.
+    [Fact]
+    public void Claude_can_be_asked_about_a_right_answer()
+    {
+        var host = AnsweredRight();
+        var (request, _, _) = host.PrepareExplain("t-0001");
+        Assert.Equal(ExplainKind.First, request.Kind);
+        Assert.Empty(request.History!);
+    }
+
+    [Fact]
+    public void Finished_replies_are_saved_and_shown_next_time_without_asking_again()
+    {
+        var host = AnsweredRight();
+        var (_, _, first) = host.PrepareExplain("t-0001");
+        Answer(host, first, "**Context** Sealed classes.");
+        var (_, _, deeper) = host.PrepareExplain("t-0001", "deeper");
+        Answer(host, deeper, "**Under the hood** Devirtualisation.");
+        var (_, _, failed) = host.PrepareExplain("t-0001", "both");
+        Answer(host, failed, "", error: "Claude Code stopped without answering."); // failures aren't saved
+
+        var saved = _db.GetExplanations("t-0001");
+        Assert.Equal(["first", "deeper"], saved.Select(e => e.Kind));
+        Assert.Equal("Fake", saved[0].Via);
+
+        // The question comes back in a later session (a new host, as after a restart).
+        _explainer = null; // even with Claude unavailable, the saved thread shows
+        var later = new StudyHost(_db, new Random(1), _ => (_explainer, null));
+        var state = later.Start(null);
+        later.Choose("t-0001", state.Question!.Options!.ToList().IndexOf("sealed"));
+        var explain = later.GetState().Feedback!.Explain;
+        Assert.Equal(["first", "deeper"], explain.Turns.Select(t => t.Kind));
+        Assert.All(explain.Turns, t => Assert.True(t.Saved));
+        Assert.Equal("**Context** Sealed classes.", explain.Turns[0].Text);
+        Assert.False(explain.CanAsk);
+    }
+
+    [Fact]
+    public void Follow_ups_build_on_a_saved_thread_and_it_can_be_forgotten()
+    {
+        _db.ImportQuestions([new LoadedQuestion(Concept("t-0001"), "test.json")], DateTimeOffset.Now);
+        _db.SaveExplanation("t-0001", "first", "Saved reply.", "Claude Code", DateTimeOffset.Now);
+        var host = new StudyHost(_db, new Random(1), _ => (_explainer, "Fake"));
+        var state = host.Start(null);
+        host.Choose("t-0001", state.Question!.Options!.ToList().IndexOf("sealed"));
+
+        Assert.True(host.GetState().Feedback!.Explain.CanFollowUp);
+        var (request, _, _) = host.PrepareExplain("t-0001", "more-examples");
+        Assert.Equal("Saved reply.", Assert.Single(request.History!).Text);
+        Assert.Equal(409, Assert.Throws<StudyError>(() => host.ForgetExplanations("t-0001")).Status); // still writing
+    }
+
+    [Fact]
+    public void Forgetting_lets_claude_write_it_again_and_a_reworded_question_starts_fresh()
+    {
+        var host = AnsweredRight();
+        var (_, _, first) = host.PrepareExplain("t-0001");
+        Answer(host, first, "Old.");
+
+        var forgotten = host.ForgetExplanations("t-0001").Feedback!.Explain;
+        Assert.Empty(forgotten.Turns);
+        Assert.True(forgotten.CanAsk);
+        Assert.Empty(_db.GetExplanations("t-0001"));
+
+        _db.SaveExplanation("t-0001", "first", "About the old wording.", "Fake", DateTimeOffset.Now);
+        var reworded = Concept("t-0001") with { Prompt = "Which modifier prevents inheritance?" };
+        _db.ImportQuestions([new LoadedQuestion(reworded, "test.json")], DateTimeOffset.Now);
+        Assert.Empty(_db.GetExplanations("t-0001"));
+    }
+
+    [Fact]
+    public void Without_claude_code_or_a_key_explaining_is_refused_and_not_offered()
+    {
+        _explainer = null;
+        var host = AnsweredRight();
+        var explain = host.GetState().Feedback!.Explain;
+        Assert.Null(explain.Via);
+        Assert.False(explain.CanAsk);
         var error = Assert.Throws<StudyError>(() => host.PrepareExplain("t-0001"));
-        Assert.Contains("API key", error.Message);
+        Assert.Equal(Explainers.NotAvailable, error.Message);
+    }
+
+    [Fact]
+    public void A_thread_starts_with_the_explanation_then_takes_follow_ups_with_the_history()
+    {
+        var host = AnsweredRight();
+        Assert.Throws<StudyError>(() => host.PrepareExplain("t-0001", "deeper")); // nothing to follow up yet
+
+        var (_, _, first) = host.PrepareExplain("t-0001");
+        Assert.Equal(409, Assert.Throws<StudyError>(() => host.PrepareExplain("t-0001", "deeper")).Status); // still writing
+        Answer(host, first, "Sealed stops inheritance.");
+
+        var explain = host.GetState().Feedback!.Explain;
+        Assert.False(explain.CanAsk);
+        Assert.True(explain.CanFollowUp);
+        Assert.Equal("Fake", explain.Via);
+        Assert.Throws<StudyError>(() => host.PrepareExplain("t-0001")); // the first one only once
+
+        var (request, _, both) = host.PrepareExplain("t-0001", "both");
+        Assert.Equal(ExplainKind.Both, request.Kind);
+        var turn = Assert.Single(request.History!);
+        Assert.Equal("Sealed stops inheritance.", turn.Text);
+        Answer(host, both, "More.");
+
+        Assert.Equal(["first", "both"], host.GetState().Feedback!.Explain.Turns.Select(t => t.Kind));
+        Assert.Throws<StudyError>(() => host.PrepareExplain("t-0001", "sideways"));
+    }
+
+    [Fact]
+    public void A_failed_reply_can_be_asked_again()
+    {
+        var host = AnsweredRight();
+        var (_, _, first) = host.PrepareExplain("t-0001");
+        Answer(host, first, "", error: "Claude Code isn't signed in.");
+
+        var failed = Assert.Single(host.GetState().Feedback!.Explain.Turns);
+        Assert.Equal("Claude Code isn't signed in.", failed.Error);
+        Assert.True(host.GetState().Feedback!.Explain.CanAsk);
+
+        var (_, _, retry) = host.PrepareExplain("t-0001");
+        Answer(host, retry, "Works now.");
+        Assert.Equal("Works now.", Assert.Single(host.GetState().Feedback!.Explain.Turns).Text);
+    }
+
+    [Fact]
+    public void A_thread_is_capped_and_cleared_on_the_next_question()
+    {
+        var host = Host(Concept("t-0001"), Concept("t-0002"));
+        var state = host.Start(null);
+        var id = state.Question!.Id;
+        host.Choose(id, state.Question.Options!.ToList().IndexOf("sealed"));
+
+        for (var i = 0; i < MistakePrompt.MaxTurns; i++)
+        {
+            var (_, _, turn) = host.PrepareExplain(id, i == 0 ? "first" : "more-examples");
+            host.AppendExplain(turn, $"reply {i}");
+            host.FinishExplain(id, turn, null);
+        }
+        Assert.False(host.GetState().Feedback!.Explain.CanFollowUp);
+        Assert.Throws<StudyError>(() => host.PrepareExplain(id, "deeper"));
+
+        var next = host.Complete(id, "next");
+        var nextId = next.Question!.Id;
+        host.Choose(nextId, next.Question.Options!.ToList().IndexOf("sealed"));
+        var explain = host.GetState().Feedback!.Explain;
+        Assert.Empty(explain.Turns);
+        Assert.True(explain.CanAsk);
+    }
+
+    [Fact]
+    public void Moving_on_cancels_a_reply_still_being_written()
+    {
+        var host = Host(Concept("t-0001"), Concept("t-0002"));
+        var state = host.Start(null);
+        var id = state.Question!.Id;
+        host.Choose(id, state.Question.Options!.ToList().IndexOf("sealed"));
+        var (_, _, turn) = host.PrepareExplain(id);
+        host.Complete(id, "next");
+        Assert.True(turn.Cancel.IsCancellationRequested);
     }
 
     private static StateDto AnswerAll(StudyHost host, StateDto state)

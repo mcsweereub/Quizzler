@@ -24,8 +24,12 @@ public static class StudyEvent
     /// <summary>A coding exercise was run (not yet submitted). Detail: "{question id}: {passed}/{total} passed" or "{id}: compile error".</summary>
     public const string ExerciseRun = "exercise_run";
 
-    /// <summary>"Explain my mistake" was used. Detail: "{question id}" plus " failed: {reason}" when it didn't work.</summary>
+    /// <summary>Claude was asked to explain an answer. Detail: "{question id} ({first|more-examples|deeper|both}, {via})", or
+    /// "{question id} failed: {reason}" when it didn't work. Older rows: just the question id.</summary>
     public const string ExplanationRequested = "explanation_requested";
+
+    /// <summary>A code demo from Claude's explanation was run. Detail: "{question id}: {csharp|sql} {ok|error}".</summary>
+    public const string DemoRun = "demo_run";
 }
 
 /// <summary>A row from the events table.</summary>

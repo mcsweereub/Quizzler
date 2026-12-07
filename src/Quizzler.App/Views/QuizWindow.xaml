@@ -404,8 +404,12 @@
                         <Border Margin="0,14,0,0" Padding="14,10" CornerRadius="6" Background="{DynamicResource SurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1"
                                 Visibility="{Binding ShowExplainPanel, Converter={StaticResource BoolToVis}}">
-                            <StackPanel>
-                                <TextBlock Text="CLAUDE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,4" />
+                            <Expander IsExpanded="{Binding ExplainExpanded, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                                      ToolTip="Saved after the first time, so it opens instantly when the question comes back (X)">
+                                <Expander.Header>
+                                    <TextBlock Text="{Binding ExplainHeader}" FontSize="13" FontWeight="SemiBold" />
+                                </Expander.Header>
+                            <StackPanel Margin="0,8,0,0">
                                 <TextBlock Text="Thinking…" Foreground="{DynamicResource MutedTextBrush}" FontStyle="Italic">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
@@ -428,11 +432,12 @@
                                            Visibility="{Binding HasExplainError, Converter={StaticResource BoolToVis}}" />
                                 <StackPanel Visibility="{Binding ExplainNeedsKey, Converter={StaticResource BoolToVis}}">
                                     <TextBlock TextWrapping="Wrap"
-                                               Text="Claude can explain any question in depth, with a demo in code. It needs an Anthropic API key: add one in Settings (or set ANTHROPIC_API_KEY)." />
+                                               Text="Claude can explain any question in depth, with a demo in code. It uses Claude Code (the same one as MyHub's Claude page): install it and sign in with your Claude account. Or add an Anthropic API key in Settings." />
                                     <Button Content="Open Settings" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,8,0,0"
                                             Command="{Binding OpenSettingsCommand}" />
                                 </StackPanel>
                             </StackPanel>
+                            </Expander>
                         </Border>
                     </StackPanel>
                 </Border>

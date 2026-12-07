@@ -130,31 +130,57 @@ public static class QuizzlerServer
         api.MapPost("/complete", (StudyHost host, CompleteRequest r) => host.Complete(r.QuestionId, r.Outcome ?? ""));
         api.MapPost("/flag", (StudyHost host, FlagRequest r) => host.Flag(r.QuestionId, r.Note));
 
-        // Claude's explanation, streamed as plain text. A failure after streaming has started is sent as a final
-        // line starting with the NUL marker (so it can't be confused with the explanation itself).
-        api.MapPost("/explain", async (StudyHost host, QuestionRequest r, HttpContext context) =>
+        // Claude's explanation (or a follow-up), streamed as plain text. A failure after streaming has started is sent as
+        // a final line starting with the NUL marker (so it can't be confused with the explanation itself).
+        // The reply is also kept in the host's thread and keeps going if the page reloads (the page then polls /state);
+        // it's only stopped when the question changes.
+        api.MapPost("/explain", async (StudyHost host, ExplainRequest r, HttpContext context) =>
         {
-            var (request, key) = host.PrepareExplain(r.QuestionId);
+            var (request, explainer, turn) = host.PrepareExplain(r.QuestionId, r.Kind);
             var response = context.Response;
             response.ContentType = "text/plain; charset=utf-8";
             response.Headers.CacheControl = "no-store";
+            var listening = true;
+
+            async Task Send(string text)
+            {
+                if (!listening) return;
+                try
+                {
+                    await response.WriteAsync(text, Encoding.UTF8, context.RequestAborted);
+                    await response.Body.FlushAsync(context.RequestAborted);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
+                {
+                    listening = false; // the page went away; the reply carries on into the thread
+                }
+            }
+
+            string? error = null;
             try
             {
-                await foreach (var chunk in new ClaudeMistakeExplainer(key).ExplainAsync(request, context.RequestAborted))
+                await foreach (var chunk in explainer.ExplainAsync(request, turn.Cancel.Token))
                 {
-                    await response.WriteAsync(chunk, Encoding.UTF8, context.RequestAborted);
-                    await response.Body.FlushAsync(context.RequestAborted);
+                    host.AppendExplain(turn, chunk);
+                    await Send(chunk);
                 }
             }
             catch (OperationCanceledException)
             {
-                // The page moved on.
+                error = "Stopped: you moved on to another question.";
             }
             catch (ExplainException ex)
             {
-                host.LogExplainFailure(r.QuestionId, ex.Message);
-                await response.WriteAsync("\0" + ex.Message, Encoding.UTF8);
+                error = ex.Message;
+                await Send("\0" + ex.Message);
             }
+            host.FinishExplain(r.QuestionId, turn, error);
         });
+
+        api.MapPost("/explain/forget", (StudyHost host, QuestionRequest r) => host.ForgetExplanations(r.QuestionId));
+        api.MapPost("/demo/run", (StudyHost host, DemoRequest r) => host.RunDemoAsync(r.QuestionId, r.Language ?? "", r.Code ?? ""));
+
+        // MyHub's theme (colours, radius, font), so the page matches the hub. Null when MyHub's config can't be read.
+        api.MapGet("/theme", () => Results.Json(new { theme = HubTheme.Current() }));
     }
 }

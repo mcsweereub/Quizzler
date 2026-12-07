@@ -46,7 +46,14 @@ public sealed record QuizOptions
     /// <summary>The Anthropic API key for "explain my mistake", or null when none is set up.</summary>
     public Func<string?> GetApiKey { get; init; } = () => null;
 
-    public Func<string, IMistakeExplainer> CreateExplainer { get; init; } = key => new ClaudeMistakeExplainer(key);
+    /// <summary>How to reach Claude given the API key: the user's Claude Code if installed (no key needed), else the key; null = neither.</summary>
+    public Func<string?, (IMistakeExplainer? Explainer, string? Via)> CreateExplainer { get; init; } = key => Explainers.Choose(key);
+
+    /// <summary>Claude's saved explanation for a question (all its replies, in order), or null if it hasn't been explained.</summary>
+    public Func<string, string?> LoadExplanation { get; init; } = _ => null;
+
+    /// <summary>Saves a finished explanation: question id, text, who wrote it ("Claude Code" / "Anthropic API").</summary>
+    public Action<string, string, string?> SaveExplanation { get; init; } = (_, _, _) => { };
 
     /// <summary>Unfinished exercise code, kept per question id (null clears it).</summary>
     public Func<string, string?> LoadDraft { get; init; } = _ => null;
@@ -674,6 +681,35 @@ public sealed class QuizViewModel : ObservableObject
     public bool HasExplainError => ExplainError.Length > 0;
     public bool HasExplainText => ExplainText.Length > 0;
 
+    /// <summary>The explanation was loaded from an earlier visit (no new Claude call).</summary>
+    public bool ExplainSaved
+    {
+        get => _explainSaved;
+        private set
+        {
+            if (_explainSaved == value) return;
+            _explainSaved = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ExplainHeader));
+        }
+    }
+    private bool _explainSaved;
+
+    /// <summary>The "Extended explanation" drop-down is open. Saved explanations start closed; a new one opens.</summary>
+    public bool ExplainExpanded
+    {
+        get => _explainExpanded;
+        set
+        {
+            if (_explainExpanded == value) return;
+            _explainExpanded = value;
+            OnPropertyChanged();
+        }
+    }
+    private bool _explainExpanded = true;
+
+    public string ExplainHeader => ExplainSaved ? "Extended explanation · saved" : "Extended explanation";
+
     public bool IsExplaining
     {
         get => _isExplaining;
@@ -699,9 +735,7 @@ public sealed class QuizViewModel : ObservableObject
     /// <summary>The "Ask Claude" button: after any answer, right or wrong, until asked.</summary>
     public bool CanExplain => Mode == QuizMode.Feedback && Feedback is not null && !IsExplaining && ExplainText.Length == 0 && !ExplainNeedsKey;
 
-    public string ExplainButtonText => Feedback?.State == AnswerState.Incorrect
-        ? "Ask Claude what I got wrong, in depth (X)"
-        : "Ask Claude to explain it in depth (X)";
+    public string ExplainButtonText => "Ask Claude for an extended explanation (X)";
 
     public bool ShowExplainPanel => IsExplaining || ExplainText.Length > 0 || HasExplainError || ExplainNeedsKey;
 
@@ -709,8 +743,8 @@ public sealed class QuizViewModel : ObservableObject
     {
         if (!CanExplain || _session?.Current is not { } item || _session.Pending is not { } pending) return;
 
-        var key = _options.GetApiKey();
-        if (key is null)
+        var (explainer, via) = _options.CreateExplainer(_options.GetApiKey());
+        if (explainer is null)
         {
             ExplainNeedsKey = true;
             return;
@@ -721,19 +755,19 @@ public sealed class QuizViewModel : ObservableObject
         ExplainError = "";
         ExplainText = "";
         IsExplaining = true;
-        _service.LogEvent(StudyEvent.ExplanationRequested, item.Question.Id);
+        ExplainSaved = false;
+        ExplainExpanded = true;
+        _service.LogEvent(StudyEvent.ExplanationRequested, $"{item.Question.Id} (first, {via})");
 
-        var request = new MistakeRequest(item.Question, pending.Response,
-            WasMultipleChoice: item.Stage == CardStage.MultipleChoice && !item.Question.IsExercise,
-            RunReport: item.Question.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null,
-            Verdict: pending.State);
         try
         {
-            await foreach (var chunk in _options.CreateExplainer(key).ExplainAsync(request, cts.Token))
+            await foreach (var chunk in explainer.ExplainAsync(new MistakeRequest(item.Question), cts.Token))
             {
                 if (cts.IsCancellationRequested) return;
                 ExplainText += chunk;
             }
+            if (!cts.IsCancellationRequested && ExplainText.Trim().Length > 0)
+                _options.SaveExplanation(item.Question.Id, ExplainText.Trim(), via);
         }
         catch (OperationCanceledException)
         {
@@ -758,10 +792,31 @@ public sealed class QuizViewModel : ObservableObject
         _explainCts = null;
     }
 
+    /// <summary>Shows the question's saved explanation, collapsed under its heading, so Claude isn't asked again.</summary>
+    private void LoadSavedExplanation(Question q)
+    {
+        if (ExplainText.Length > 0 || IsExplaining) return;
+        string? saved = null;
+        try
+        {
+            saved = _options.LoadExplanation(q.Id);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Loading the saved explanation for {q.Id} failed", ex);
+        }
+        if (string.IsNullOrWhiteSpace(saved)) return;
+        ExplainText = saved;
+        ExplainSaved = true;
+        ExplainExpanded = false;
+    }
+
     private void ResetExplain()
     {
         CancelExplain();
         IsExplaining = false;
+        ExplainSaved = false;
+        ExplainExpanded = true;
         ExplainText = "";
         ExplainError = "";
         ExplainNeedsKey = false;
@@ -773,6 +828,7 @@ public sealed class QuizViewModel : ObservableObject
     {
         var item = _session!.Current!;
         var q = item.Question;
+        LoadSavedExplanation(q);
         var answerIsCode = q.Type != QuestionType.Concept || q.Answer.Contains('\n');
         // Typed answers that weren't right show the real answer. MC highlights it in the options instead.
         var revealAnswer = (showAnswer && pending.State != AnswerState.Correct) || pending.State == AnswerState.NeedsSelfGrade;

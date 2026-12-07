@@ -55,7 +55,7 @@ public sealed partial class MarkdownView : StackPanel
 
     private static CodeLanguage LanguageOf(string tag) => tag.ToLowerInvariant() switch
     {
-        "csharp" or "cs" or "c#" => CodeLanguage.CSharp,
+        "csharp" or "cs" or "c#" or "csharp-fragment" => CodeLanguage.CSharp,
         "sql" or "sqlite" => CodeLanguage.Sql,
         _ => CodeLanguage.PlainText,
     };

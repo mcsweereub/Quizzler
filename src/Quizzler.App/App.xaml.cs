@@ -186,6 +186,10 @@ public partial class App : Application, ITrayHost, ISettingsHost
             GetApiKey = keys.GetKey,
             LoadDraft = id => _db.GetSetting(DraftKey(id)),
             SaveDraft = (id, code) => _db.SetOrDeleteSetting(DraftKey(id), code),
+            LoadExplanation = id => _db.GetExplanations(id) is { Count: > 0 } saved
+                ? string.Join("\n\n", saved.Select(e => e.Text))
+                : null,
+            SaveExplanation = (id, text, via) => _db.SaveExplanation(id, "first", text, via, DateTimeOffset.Now),
         };
         _window = new QuizWindow(new QuizViewModel(_service, options), _activateWindows);
         _window.Closed += OnQuizWindowClosed;

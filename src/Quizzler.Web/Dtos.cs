@@ -88,8 +88,7 @@ public sealed record FeedbackDto(
     SqlFeedbackDto? Sql,
     bool PassedAfterRetries,
     int FailedRuns,
-    bool CanExplain,
-    bool AiConfigured,
+    ExplainDto Explain,
     bool Flagged);
 
 /// <param name="Result">The query's real result (rows questions).</param>
@@ -177,3 +176,31 @@ public sealed record CodeRequest(string QuestionId, string Code);
 public sealed record CompleteRequest(string QuestionId, string Outcome);
 public sealed record FlagRequest(string QuestionId, string? Note);
 public sealed record QuestionRequest(string QuestionId);
+
+/// <summary>Claude's explanation thread for the current question (right or wrong answers alike).</summary>
+/// <param name="Via">How Claude is reached: "Claude Code" (the user's own, as in MyHub) or "Anthropic API"; null = not set up.</param>
+/// <param name="CanAsk">The first explanation can be asked for now.</param>
+/// <param name="CanFollowUp">"More code examples", "Go deeper" and "Both" can be asked for now.</param>
+public sealed record ExplainDto(string? Via, IReadOnlyList<ExplainTurnDto> Turns, bool CanAsk, bool CanFollowUp);
+
+/// <param name="Kind">"first", "more-examples", "deeper" or "both".</param>
+/// <param name="Text">Markdown: prose plus fenced csharp / csharp-fragment / sql / text blocks.</param>
+/// <param name="Running">Still being written (a reload mid-answer shows the text so far).</param>
+/// <param name="Saved">Written on an earlier visit and loaded from the database (no new Claude call).</param>
+/// <param name="Via">Who wrote it: "Claude Code" or "Anthropic API".</param>
+public sealed record ExplainTurnDto(string Kind, string Text, string? Error, bool Running, bool Saved, string? Via);
+
+/// <param name="Kind">Null or "first", "more-examples", "deeper", "both".</param>
+public sealed record ExplainRequest(string QuestionId, string? Kind);
+
+/// <param name="Language">"csharp" or "sql".</param>
+public sealed record DemoRequest(string QuestionId, string Language, string Code);
+
+/// <summary>A demo's run. C#: <see cref="Output"/> and compile <see cref="Errors"/>. SQL: each SELECT's <see cref="Results"/> and the final <see cref="Tables"/>.</summary>
+public sealed record DemoDto(
+    bool Ok,
+    string? Output,
+    IReadOnlyList<string> Errors,
+    string? Error,
+    IReadOnlyList<SqlTableDto> Tables,
+    IReadOnlyList<SqlTableDto> Results);

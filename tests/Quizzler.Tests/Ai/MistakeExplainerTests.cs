@@ -17,30 +17,29 @@ public class MistakeExplainerTests
     };
 
     [Fact]
-    public void Prompt_includes_the_card_and_their_answer()
+    public void Prompt_sends_the_card_but_not_the_users_answer()
     {
-        var message = MistakePrompt.BuildUserMessage(new MistakeRequest(Q, "2", WasMultipleChoice: true));
+        var message = MistakePrompt.BuildUserMessage(new MistakeRequest(Q));
 
         Assert.Contains("<code>\nvar a = new P(1);", message);
         Assert.Contains("<correct_answer>\n1\n</correct_answer>", message);
-        Assert.Contains("<their_answer how=\"They picked this option\" graded=\"wrong\">\n2\n</their_answer>", message);
+        Assert.Contains("<wrong_options_shown>\n2\n0\n</wrong_options_shown>", message); // fuel for "Common mistakes"
         Assert.Contains("P is a struct", message);
-        Assert.DoesNotContain("run_result", message);
-        Assert.EndsWith("Explain their mistake in depth, with a demo in code.", message);
+        Assert.DoesNotContain("their_answer", message); // the explanation is saved and reused, so it can't be about one answer
+        Assert.EndsWith("Write the extended explanation for this card.", message);
     }
 
     [Fact]
-    public void A_right_answer_asks_for_an_in_depth_explanation_not_a_mistake()
+    public void System_prompt_asks_for_the_four_sections_and_no_chat()
     {
-        var message = MistakePrompt.BuildUserMessage(new MistakeRequest(Q, "1", WasMultipleChoice: false, Verdict: Core.Study.AnswerState.Correct));
-
-        Assert.Contains("<their_answer how=\"They typed\" graded=\"right\">\n1\n</their_answer>", message);
-        Assert.EndsWith("They got it right. Explain it in depth, with a demo in code.", message);
-        Assert.Contains("```csharp", MistakePrompt.System); // the demo is asked for in code
+        foreach (var section in new[] { "**Context**", "**Explanation**", "**Common mistakes**", "**Real-world impact**" })
+            Assert.Contains(section, MistakePrompt.System);
+        Assert.Contains("You're right", MistakePrompt.System); // named as something never to write
+        Assert.Contains("```csharp", MistakePrompt.System);
     }
 
     [Fact]
-    public void Exercise_prompt_sends_tests_reference_solution_and_run_report()
+    public void Exercise_prompt_sends_tests_and_the_reference_solution()
     {
         var exercise = new Question
         {
@@ -49,12 +48,11 @@ public class MistakeExplainerTests
             Tests = [new("Add(1, 2)", "3")],
         };
 
-        var message = MistakePrompt.BuildUserMessage(new MistakeRequest(exercise, "int Add(int a, int b) => a - b;", false, "0 of 1 tests passed."));
+        var message = MistakePrompt.BuildUserMessage(new MistakeRequest(exercise));
 
         Assert.Contains("<tests>\nAdd(1, 2)  =>  3\n</tests>", message);
         Assert.Contains("<reference_solution>", message);
-        Assert.Contains("how=\"Their code\"", message);
-        Assert.Contains("<run_result>\n0 of 1 tests passed.\n</run_result>", message);
+        Assert.DoesNotContain("wrong_options_shown", message);
     }
 
     /// <summary>
@@ -91,7 +89,7 @@ public class MistakeExplainerTests
 
         var explainer = new ClaudeMistakeExplainer("test-key", $"http://127.0.0.1:{port}");
         var text = new StringBuilder();
-        await foreach (var chunk in explainer.ExplainAsync(new MistakeRequest(Q, "2", true)))
+        await foreach (var chunk in explainer.ExplainAsync(new MistakeRequest(Q)))
             text.Append(chunk);
         await server;
 
@@ -103,7 +101,7 @@ public class MistakeExplainerTests
         Assert.Equal("medium", root.GetProperty("output_config").GetProperty("effort").GetString());
         Assert.Equal("default", root.GetProperty("fallbacks").GetString());
         Assert.False(root.TryGetProperty("thinking", out _));
-        Assert.Contains("misconception", root.GetProperty("system").GetString());
+        Assert.Contains("Common mistakes", root.GetProperty("system").GetString());
         Assert.Contains("server-side-fallback-2026-07-01", beta);
     }
 
@@ -127,7 +125,7 @@ public class MistakeExplainerTests
         var explainer = new ClaudeMistakeExplainer("bad-key", $"http://127.0.0.1:{port}");
         var ex = await Assert.ThrowsAsync<ExplainException>(async () =>
         {
-            await foreach (var _ in explainer.ExplainAsync(new MistakeRequest(Q, "2", true))) { }
+            await foreach (var _ in explainer.ExplainAsync(new MistakeRequest(Q))) { }
         });
         await server;
 

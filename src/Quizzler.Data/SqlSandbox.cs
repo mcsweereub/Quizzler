@@ -89,6 +89,9 @@ public sealed partial record PlanStep(int Depth, string Detail)
 
 public sealed class SqlRunException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>A demo script's run: every table as it ended up, each SELECT's result in order, and the error if one failed.</summary>
+public sealed record SqlScriptRun(IReadOnlyList<SqlTable> Tables, IReadOnlyList<SqlTable> Results, string? Error);
+
 /// <summary>
 /// The outcome of a SQL write-code exercise: the user's result against the reference query's result on the same tables.
 /// Rows must match exactly (values, column count, and row order when the reference query has ORDER BY); column names don't matter.
@@ -324,6 +327,71 @@ public static class SqlSandbox
         {
             throw new SqlRunException($"Query failed: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>
+    /// Runs a self-contained script (a demo from Claude's explanation: CREATE TABLE, INSERT, then SELECTs) in a fresh
+    /// in-memory database, stopped after <paramref name="timeout"/> (default 5 s). Returns each SELECT's result in order
+    /// and every table as it ends up. SQL errors come back in <see cref="SqlScriptRun.Error"/>, never thrown.
+    /// </summary>
+    public static SqlScriptRun RunScript(string script, TimeSpan? timeout = null)
+    {
+        const int maxRows = 200;
+        using var connection = new SqliteConnection("Data Source=:memory:;Pooling=False");
+        connection.Open();
+
+        var limit = timeout ?? TimeSpan.FromSeconds(5);
+        var timedOut = false;
+        using var timer = new Timer(_ =>
+        {
+            timedOut = true;
+            SQLitePCL.raw.sqlite3_interrupt(connection.Handle);
+        }, null, limit, Timeout.InfiniteTimeSpan);
+
+        var results = new List<SqlTable>();
+        string? error = null;
+        try
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = script;
+            using var reader = cmd.ExecuteReader();
+            do
+            {
+                if (reader.FieldCount == 0) continue; // CREATE / INSERT / UPDATE...
+                var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList();
+                var rows = new List<IReadOnlyList<string>>();
+                while (reader.Read() && rows.Count < maxRows)
+                    rows.Add(Enumerable.Range(0, reader.FieldCount).Select(i => Format(reader.GetValue(i))).ToList());
+                results.Add(new SqlTable($"Result {results.Count + 1}", columns, rows));
+            } while (reader.NextResult());
+        }
+        catch (SqliteException ex)
+        {
+            error = timedOut ? $"Stopped after {limit.TotalSeconds:0} seconds (an endless recursive CTE?)." : $"SQL error: {ex.Message}";
+        }
+
+        var tables = new List<SqlTable>();
+        try
+        {
+            timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            var names = new List<string>();
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) names.Add(reader.GetString(0));
+            }
+            foreach (var name in names)
+            {
+                var (table, _) = ReadTable(connection, name);
+                tables.Add(table with { Rows = table.Rows.Take(maxRows).ToList(), Indexes = ReadIndexes(connection, name) });
+            }
+        }
+        catch (SqliteException)
+        {
+            // Tables are a nice extra; the results (or the error) are what matter.
+        }
+        return new SqlScriptRun(tables, results, error);
     }
 
     private static void Execute(SqliteConnection connection, string sql, string stage)

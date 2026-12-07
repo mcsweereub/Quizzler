@@ -242,8 +242,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
 
         AnsiConsole.MarkupLine($"[grey]{Format(q.Explanation)}[/]");
 
-        var outcome = FollowUp(q, service, isCorrect, canOverride, explain: new MistakeRequest(q, response ?? "", item.Stage == CardStage.MultipleChoice,
-            Verdict: isCorrect ? AnswerState.Correct : AnswerState.Incorrect));
+        var outcome = FollowUp(q, service, isCorrect, canOverride, explain: new MistakeRequest(q));
         if (outcome == AnswerOutcome.Right && !isCorrect) isCorrect = true; // overridden
         var updated = service.RecordAnswer(item, outcome, response, stopwatch.Elapsed, grade);
         var nextIn = TimeText.Until(updated.DueAt - service.Now);
@@ -260,7 +259,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         if (isCorrect && !q.IsExercise) parts.Add("[[g]] I guessed");
         if (isCorrect) parts.Add("[[e]] too easy");
         if (canOverride) parts.Add("[[o]] I was actually right");
-        if (explain is not null) parts.Add(isCorrect ? "[[x]] ask Claude to explain it in depth" : "[[x]] ask Claude what I got wrong, in depth");
+        if (explain is not null) parts.Add("[[x]] extended explanation (Claude, saved after the first time)");
         parts.Add("[[f]] flag question");
         AnsiConsole.MarkupLine($"[grey]{string.Join(" · ", parts)}[/]");
 
@@ -289,31 +288,48 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         return outcome;
     }
 
-    /// <summary>Streams Claude's in-depth explanation (right or wrong answer) to the terminal.</summary>
+    /// <summary>
+    /// Prints Claude's extended explanation: the saved one if the question has been explained before (shared with the
+    /// app and the hub), else streams a new one and saves it.
+    /// </summary>
     private void Explain(QuizService service, MistakeRequest request)
     {
-        var key = new ApiKeyStore(_db.GetSetting, _db.SetOrDeleteSetting).GetKey();
-        if (key is null)
+        var saved = _db.GetExplanations(request.Question.Id);
+        if (saved.Count > 0)
         {
-            AnsiConsole.MarkupLine("[yellow]No Anthropic API key.[/] Set [aqua]ANTHROPIC_API_KEY[/], or add one in the app's Settings.");
+            AnsiConsole.MarkupLine("[bold]Extended explanation[/] [grey](saved)[/]:");
+            Console.WriteLine(string.Join("\n\n", saved.Select(e => e.Text)));
             return;
         }
 
-        service.LogEvent(StudyEvent.ExplanationRequested, request.Question.Id);
-        AnsiConsole.MarkupLine("[bold]Claude:[/]");
+        var (explainer, via) = Explainers.Choose(new ApiKeyStore(_db.GetSetting, _db.SetOrDeleteSetting).GetKey());
+        if (explainer is null)
+        {
+            AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(Explainers.NotAvailable)}[/]");
+            return;
+        }
+
+        service.LogEvent(StudyEvent.ExplanationRequested, $"{request.Question.Id} (first, {via})");
+        AnsiConsole.MarkupLine($"[bold]Extended explanation[/] [grey](via {Markup.Escape(via!)})[/]:");
+        var text = new System.Text.StringBuilder();
         try
         {
-            var stream = new ClaudeMistakeExplainer(key).ExplainAsync(request).GetAsyncEnumerator();
+            var stream = explainer.ExplainAsync(request).GetAsyncEnumerator();
             try
             {
                 while (stream.MoveNextAsync().AsTask().GetAwaiter().GetResult())
+                {
                     Console.Write(stream.Current);
+                    text.Append(stream.Current);
+                }
             }
             finally
             {
                 stream.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
             Console.WriteLine();
+            if (text.ToString().Trim() is { Length: > 0 } reply)
+                _db.SaveExplanation(request.Question.Id, "first", reply, via, DateTimeOffset.Now);
         }
         catch (ExplainException ex)
         {
@@ -404,8 +420,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         if (!passed) AnsiConsole.Write(CodePanel(q.Answer).BorderColor(Color.Green));
         AnsiConsole.MarkupLine($"[grey]{Format(q.Explanation)}[/]");
 
-        var request = new MistakeRequest(q, response, false, last?.Describe() ?? "They gave up before running the code.",
-            passed ? AnswerState.Correct : AnswerState.Incorrect);
+        var request = new MistakeRequest(q);
         var outcome = FollowUp(q, service, passed, canOverride: false, request, struggled: failedRuns > 0);
         var updated = service.RecordAnswer(item, outcome, response, stopwatch.Elapsed, passed ? ReviewGrade.Correct : ReviewGrade.Incorrect);
         AnsiConsole.MarkupLine($"[grey]Next time: {TimeText.Until(updated.DueAt - service.Now)}.[/]");

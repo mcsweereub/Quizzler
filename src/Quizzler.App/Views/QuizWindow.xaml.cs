@@ -105,7 +105,7 @@ public partial class QuizWindow : Window
                 Key.Y => Do(() => vm.CompleteIf(AnswerState.NeedsSelfGrade, AnswerOutcome.Right)),
                 Key.N => Do(() => vm.CompleteIf(AnswerState.NeedsSelfGrade, AnswerOutcome.Wrong)),
                 Key.F => Do(vm.StartFlag),
-                Key.X => Do(() => _ = vm.ExplainAsync()),
+                Key.X => Do(() => { if (vm.HasExplainText) vm.ExplainExpanded = !vm.ExplainExpanded; else _ = vm.ExplainAsync(); }),
                 Key.Escape => Do(Close),
                 _ => false,
             },

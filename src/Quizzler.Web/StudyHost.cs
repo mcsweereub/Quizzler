@@ -39,8 +39,14 @@ public sealed class StudyHost
     private bool _running;
     private bool _flagged;
 
-    public StudyHost(QuizDatabase db, Random? random = null)
+    private readonly Func<string?, (IMistakeExplainer? Explainer, string? Via)> _chooseExplainer;
+
+    /// <param name="chooseExplainer">
+    /// Picks how to reach Claude given the saved API key (tests pass a fake). Default: the user's Claude Code, else the key.
+    /// </param>
+    public StudyHost(QuizDatabase db, Random? random = null, Func<string?, (IMistakeExplainer? Explainer, string? Via)>? chooseExplainer = null)
     {
+        _chooseExplainer = chooseExplainer ?? (key => Explainers.Choose(key));
         _db = db;
         _service = new QuizService(db) { Client = "hub" };
         _random = random ?? new Random();
@@ -275,25 +281,180 @@ public sealed class StudyHost
         }
     }
 
-    /// <summary>Checks "explain my mistake" is possible and builds the request; the caller streams the answer.</summary>
-    public (MistakeRequest Request, string ApiKey) PrepareExplain(string questionId)
+    // ------------------------------------------------------------------ Claude's explanation thread
+
+    /// <summary>One reply in the current question's thread. Finished replies are saved, so the question never needs asking again.</summary>
+    public sealed class ExplainTurnState(ExplainKind kind, string? via)
+    {
+        public ExplainKind Kind { get; } = kind;
+        public string? Via { get; } = via;
+        public System.Text.StringBuilder Text { get; } = new();
+        public string? Error { get; set; }
+        public bool Running { get; set; } = true;
+
+        /// <summary>Loaded from the database: written on an earlier visit to this question.</summary>
+        public bool Saved { get; init; }
+
+        /// <summary>Cancelled when the question changes, so Claude stops writing about a question that's gone.</summary>
+        public CancellationTokenSource Cancel { get; } = new();
+    }
+
+    private readonly List<ExplainTurnState> _thread = [];
+    private string? _threadFor;
+
+    /// <summary>The current question's thread, loaded from its saved explanations the first time it's needed.</summary>
+    private List<ExplainTurnState> Thread(string questionId)
+    {
+        if (_threadFor == questionId) return _thread;
+        foreach (var t in _thread) t.Cancel.Cancel();
+        _thread.Clear();
+        foreach (var saved in _db.GetExplanations(questionId))
+        {
+            var turn = new ExplainTurnState(ParseKind(saved.Kind), saved.Via) { Running = false, Saved = true };
+            turn.Text.Append(saved.Text);
+            _thread.Add(turn);
+        }
+        _threadFor = questionId;
+        return _thread;
+    }
+
+    /// <summary>
+    /// Starts the next reply in the thread: the first explanation, or a follow-up ("more-examples", "deeper", "both")
+    /// once there's an answer to follow up on. The caller streams it with the returned explainer, feeding chunks to
+    /// <see cref="AppendExplain"/> and ending with <see cref="FinishExplain"/>.
+    /// </summary>
+    public (MistakeRequest Request, IMistakeExplainer Explainer, ExplainTurnState Turn) PrepareExplain(string questionId, string? kind = null)
     {
         lock (_gate)
         {
-            var (_, item, pending) = RequirePending(questionId);
-            var key = Keys().GetKey()
-                ?? throw new StudyError(400, "No Anthropic API key. Set ANTHROPIC_API_KEY, or add a key in the Quizzler tray app's Settings → Claude.");
-            _service.LogEvent(StudyEvent.ExplanationRequested, item.Question.Id);
+            var (_, item, _) = RequirePending(questionId);
+            var explainKind = ParseKind(kind);
+            var thread = Thread(questionId);
+            if (thread.Any(t => t.Running)) throw new StudyError(409, "Claude is still writing the last answer.");
+
+            thread.RemoveAll(t => t.Error is not null); // a failed reply can just be asked again
+            var done = thread.Where(t => t.Text.Length > 0).ToList();
+            if (explainKind == ExplainKind.First && done.Count > 0)
+                throw new StudyError(409, "Claude has already explained this one: ask for more examples or a deeper explanation.");
+            if (explainKind != ExplainKind.First && done.Count == 0)
+                throw new StudyError(400, "Ask for the explanation first.");
+            if (done.Count >= MistakePrompt.MaxTurns)
+                throw new StudyError(400, "That's as far as this thread goes.");
+
+            var (explainer, via) = _chooseExplainer(Keys().GetKey());
+            if (explainer is null) throw new StudyError(400, Explainers.NotAvailable);
+
             var q = item.Question;
-            return (new MistakeRequest(q, pending.Response,
-                WasMultipleChoice: item.Stage == CardStage.MultipleChoice && !q.IsExercise,
-                RunReport: q.IsExercise ? _lastRun?.Describe() ?? "They gave up before running the code." : null,
-                Verdict: pending.State), key);
+            var request = new MistakeRequest(q, explainKind, done.Select(t => new ExplainTurn(t.Kind, t.Text.ToString())).ToList());
+            var turn = new ExplainTurnState(explainKind, via);
+            thread.Add(turn);
+            _service.LogEvent(StudyEvent.ExplanationRequested, $"{q.Id} ({KindKey(explainKind)}, {via})");
+            return (request, explainer, turn);
         }
     }
 
-    public void LogExplainFailure(string questionId, string message) =>
-        _service.LogEvent(StudyEvent.ExplanationRequested, $"{questionId} failed: {message}");
+    public void AppendExplain(ExplainTurnState turn, string chunk)
+    {
+        lock (_gate) turn.Text.Append(chunk);
+    }
+
+    /// <param name="error">Null when it finished (the reply is saved), else what went wrong (shown with the turn, which can be asked again).</param>
+    public void FinishExplain(string questionId, ExplainTurnState turn, string? error)
+    {
+        lock (_gate)
+        {
+            turn.Running = false;
+            if (error is null && turn.Text.Length > 0)
+            {
+                _db.SaveExplanation(questionId, KindKey(turn.Kind), turn.Text.ToString().Trim(), turn.Via, DateTimeOffset.Now);
+                return;
+            }
+            turn.Error = error ?? "Claude returned an empty answer. Try again.";
+            _service.LogEvent(StudyEvent.ExplanationRequested, $"{questionId} failed: {turn.Error}");
+        }
+    }
+
+    /// <summary>Deletes the question's saved explanations, so the next ask writes them again.</summary>
+    public StateDto ForgetExplanations(string questionId)
+    {
+        lock (_gate)
+        {
+            RequirePending(questionId);
+            var thread = Thread(questionId);
+            if (thread.Any(t => t.Running)) throw new StudyError(409, "Claude is still writing.");
+            _db.DeleteExplanations(questionId);
+            thread.Clear();
+            _service.LogEvent(StudyEvent.ExplanationRequested, $"{questionId} forgotten");
+        }
+        return GetState();
+    }
+
+    private static ExplainKind ParseKind(string? kind) => kind switch
+    {
+        null or "" or "first" => ExplainKind.First,
+        "more-examples" => ExplainKind.MoreExamples,
+        "deeper" => ExplainKind.Deeper,
+        "both" => ExplainKind.Both,
+        _ => throw new StudyError(400, $"\"{kind}\" isn't a kind of explanation."),
+    };
+
+    private static string KindKey(ExplainKind kind) => kind switch
+    {
+        ExplainKind.MoreExamples => "more-examples",
+        ExplainKind.Deeper => "deeper",
+        ExplainKind.Both => "both",
+        _ => "first",
+    };
+
+    private ExplainDto Explain(string questionId)
+    {
+        var (_, via) = _chooseExplainer(Keys().GetKey());
+        var thread = Thread(questionId);
+        var turns = thread.Select(t => new ExplainTurnDto(KindKey(t.Kind), t.Text.ToString(), t.Error, t.Running, t.Saved, t.Via)).ToList();
+        var done = thread.Count(t => t.Error is null && !t.Running && t.Text.Length > 0);
+        var running = thread.Any(t => t.Running);
+        return new ExplainDto(via, turns,
+            CanAsk: via is not null && !running && done == 0,
+            CanFollowUp: via is not null && !running && done > 0 && done < MistakePrompt.MaxTurns);
+    }
+
+    // ------------------------------------------------------------------ running demos from the explanation
+
+    private readonly SemaphoreSlim _demoGate = new(1, 1);
+
+    /// <summary>
+    /// Runs a code block from Claude's explanation for the current question: C# in the sandbox process, SQL in a fresh
+    /// in-memory database. One at a time.
+    /// </summary>
+    public async Task<DemoDto> RunDemoAsync(string questionId, string language, string code)
+    {
+        lock (_gate) RequireCurrent(questionId);
+        if (string.IsNullOrWhiteSpace(code)) throw new StudyError(400, "There's no code to run.");
+        if (code.Length > DemoRunner.MaxCodeLength) throw new StudyError(400, "That's too much code to run.");
+        if (language is not ("csharp" or "sql")) throw new StudyError(400, "Only C# and SQL demos can be run.");
+        if (!await _demoGate.WaitAsync(0)) throw new StudyError(409, "Another demo is still running.");
+        try
+        {
+            DemoDto result;
+            if (language == "sql")
+            {
+                var run = await Task.Run(() => SqlSandbox.RunScript(code));
+                result = new DemoDto(run.Error is null, null, [], run.Error,
+                    run.Tables.Select(t => SqlTableDto.From(t)).ToList(), run.Results.Select(t => SqlTableDto.From(t)).ToList());
+            }
+            else
+            {
+                var run = await DemoRunner.RunCSharpAsync(code);
+                result = new DemoDto(run.Succeeded, run.Output, run.Errors, run.Error, [], []);
+            }
+            _service.LogEvent(StudyEvent.DemoRun, $"{questionId}: {language} {(result.Ok ? "ok" : "error")}");
+            return result;
+        }
+        finally
+        {
+            _demoGate.Release();
+        }
+    }
 
     // ------------------------------------------------------------------ internals
 
@@ -336,6 +497,9 @@ public sealed class StudyHost
         _lastRun = null;
         _running = false;
         _flagged = false;
+        foreach (var t in _thread) t.Cancel.Cancel(); // stop Claude writing about the old question
+        _thread.Clear();
+        _threadFor = null;
     }
 
     private StudySession RequireCurrent(string questionId)
@@ -505,8 +669,7 @@ public sealed class StudyHost
             sql,
             correct && q.IsExercise && _failedRuns > 0,
             _failedRuns,
-            true, // Claude explains any answer in depth, right or wrong
-            Keys().IsConfigured,
+            Explain(q.Id),
             _flagged);
     }
 }

@@ -19,6 +19,10 @@ public sealed record ImportReport(
 
 public sealed record FlagEntry(long Id, string QuestionId, DateTimeOffset FlaggedAt, string? Note, DateTimeOffset? ResolvedAt);
 
+/// <param name="Kind">"first", "more-examples", "deeper" or "both".</param>
+/// <param name="Via">Who wrote it: "Claude Code" or "Anthropic API".</param>
+public sealed record SavedExplanation(string Kind, string Text, string? Via, DateTimeOffset CreatedAt);
+
 /// <summary>
 /// SQLite store for the question bank (imported from content/) and the user's progress.
 /// Everything lives in one file so it can be copied between machines.
@@ -280,6 +284,49 @@ public sealed class QuizDatabase : IQuizStore
         var result = new Dictionary<string, string>();
         while (reader.Read()) result[reader.GetString(0)] = reader.GetString(1);
         return result;
+    }
+
+    // ---------------------------------------------------------------- saved explanations
+
+    /// <summary>
+    /// Claude's saved explanation thread for a question, oldest first: only replies written for its current wording
+    /// (content hash), so a reworded question is explained afresh.
+    /// </summary>
+    public IReadOnlyList<SavedExplanation> GetExplanations(string questionId)
+    {
+        using var connection = Connect();
+        using var cmd = Command(connection, null,
+            """
+            SELECT kind, text, via, created_at FROM explanations
+            WHERE question_id = $id AND question_hash IS (SELECT content_hash FROM questions WHERE id = $id)
+            ORDER BY id
+            """,
+            ("$id", questionId));
+        using var reader = cmd.ExecuteReader();
+        var result = new List<SavedExplanation>();
+        while (reader.Read())
+            result.Add(new SavedExplanation(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
+                FromMs(reader.GetInt64(3))));
+        return result;
+    }
+
+    /// <summary>Adds a finished reply to the question's thread, tagged with the question's current content hash.</summary>
+    public void SaveExplanation(string questionId, string kind, string text, string? via, DateTimeOffset now)
+    {
+        using var connection = Connect();
+        Execute(connection, null,
+            """
+            INSERT INTO explanations (question_id, question_hash, kind, text, via, created_at)
+            VALUES ($id, (SELECT content_hash FROM questions WHERE id = $id), $kind, $text, $via, $now)
+            """,
+            ("$id", questionId), ("$kind", kind), ("$text", text), ("$via", via), ("$now", now.ToUnixTimeMilliseconds()));
+    }
+
+    /// <summary>Forgets a question's saved explanations (to have Claude write them again). Returns how many went.</summary>
+    public int DeleteExplanations(string questionId)
+    {
+        using var connection = Connect();
+        return Execute(connection, null, "DELETE FROM explanations WHERE question_id = $id", ("$id", questionId));
     }
 
     // ---------------------------------------------------------------- flags

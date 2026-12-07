@@ -16,7 +16,9 @@ let stats = null;
 let busy = false;
 let notice = null;         // { kind: 'error' | 'info', text }
 let picker = null;         // { style, kinds: Set, plan }
-let explain = null;        // { questionId, text, error, running, controller }
+let live = null;           // the Claude reply this page is streaming: { questionId, kind, text, error, controller }
+const demoRuns = new Map(); // "<question id>:<turn>:<block>" -> { running, result, error }
+let pollTimer = 0;         // while a reply started elsewhere (before a reload) is still being written
 let flagging = false;
 let runError = null;       // message under the editor ("Write some code first.")
 let editor = null;         // { questionId, code, scroll }
@@ -132,17 +134,33 @@ function saveFlag(note) {
   act('/api/flag', { questionId: qid(), note });
 }
 
-async function explainMistake() {
+// ------------------------------------------------------------------ Claude (explanations and follow-ups)
+
+const KIND_LABEL = {
+  first: 'Explanation',
+  'more-examples': 'More code examples',
+  deeper: 'Deeper',
+  both: 'Deeper, with more examples',
+};
+
+/**
+ * Asks Claude for the next reply in this question's thread: kind 'first', 'more-examples', 'deeper' or 'both'.
+ * The reply streams in as plain text (a trailing NUL + message means it failed part-way). The server keeps the thread,
+ * so afterwards the state is re-read and the server's copy is shown.
+ */
+async function askClaude(kind) {
   const id = qid();
-  if (!id || explain?.running || (explain?.questionId === id && explain.text && !explain.error)) return;
+  const ex = state?.feedback?.explain;
+  if (!id || live || !ex || (kind === 'first' ? !ex.canAsk : !ex.canFollowUp)) return;
   const controller = new AbortController();
-  explain = { questionId: id, text: '', error: null, running: true, controller };
+  live = { questionId: id, kind, text: '', error: null, controller };
+  notice = null;
   render();
   try {
     const res = await fetch('/api/explain', {
       method: 'POST',
       headers: { 'X-Hub-Token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questionId: id }),
+      body: JSON.stringify({ questionId: id, kind }),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -154,20 +172,66 @@ async function explainMistake() {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      explain.text += decoder.decode(value, { stream: true });
-      renderExplain();
-    }
-    const marker = explain.text.indexOf('\0');
-    if (marker >= 0) {
-      explain.error = explain.text.slice(marker + 1);
-      explain.text = explain.text.slice(0, marker);
+      live.text += decoder.decode(value, { stream: true });
+      renderClaude();
     }
   } catch (e) {
-    if (e.name !== 'AbortError') explain.error = e.message;
-  } finally {
-    if (explain?.controller === controller) explain.running = false;
-    render();
+    if (e.name !== 'AbortError' && live?.controller === controller) live.error = e.message;
   }
+  if (live?.controller !== controller) return; // moved on to another question meanwhile
+  const failed = live.error;
+  try { state = await api('/api/state'); } catch { /* keep the old state */ }
+  live = null;
+  if (failed && !state?.feedback?.explain?.turns?.some(t => t.error)) notice = { kind: 'error', text: failed };
+  render();
+}
+
+/** Runs one code block from Claude's reply: C# in Quizzler's sandbox process, SQL in an in-memory database. */
+async function runDemo(runKey, language, codeText) {
+  const id = qid();
+  if (!id || demoRuns.get(runKey)?.running) return;
+  demoRuns.set(runKey, { running: true });
+  renderClaude();
+  try {
+    demoRuns.set(runKey, { result: await api('/api/demo/run', { questionId: id, language, code: codeText }) });
+  } catch (e) {
+    demoRuns.set(runKey, { error: e.message });
+  }
+  renderClaude();
+}
+
+/** A reply started before this page loaded (reload mid-answer) is still being written: keep re-reading the state. */
+function pollWhileWriting() {
+  clearTimeout(pollTimer);
+  const writing = !live && state?.phase === 'feedback' && state.feedback.explain.turns.some(t => t.running);
+  if (!writing) return;
+  pollTimer = setTimeout(async () => {
+    try { state = await api('/api/state'); } catch { return; }
+    if (state.phase === 'feedback') renderClaude(); else render();
+    pollWhileWriting();
+  }, 1500);
+}
+
+// ------------------------------------------------------------------ MyHub's theme
+
+/** Applies the theme chosen in MyHub (colours, radius, card opacity, font) as CSS variables; null keeps the defaults. */
+async function loadTheme() {
+  let theme = null;
+  try { theme = (await api('/api/theme')).theme; } catch { return; }
+  const el = document.documentElement;
+  if (!theme) { delete el.dataset.hub; delete el.dataset.mode; return; }
+  const vars = {
+    '--hub-bg': theme.background, '--hub-surface': theme.surface, '--hub-surface-alt': theme.surfaceAlt,
+    '--hub-line': theme.line, '--hub-text': theme.text, '--hub-sub': theme.subText,
+    '--hub-accent': theme.accent, '--hub-on-accent': theme.onAccent,
+    '--hub-surface-opacity': String(theme.surfaceOpacity),
+    '--hub-radius': `${theme.radius}px`, '--hub-radius-sm': `${theme.radiusSmall}px`,
+    '--hub-font': `"${theme.font}"`,
+  };
+  for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
+  el.style.colorScheme = theme.mode;
+  el.dataset.hub = '1';
+  el.dataset.mode = theme.mode;
 }
 
 async function loadPlan() {
@@ -229,8 +293,8 @@ const mdBlock = (text, cls) => h('div', { class: cls, html: md(text) });
 const code = text => h('pre', { class: 'code' }, text);
 const key = (k, label) => [h('kbd', null, k), label];
 
-function button(label, onclick, { primary, disabled, cls, id } = {}) {
-  return h('button', { type: 'button', class: [primary && 'primary', cls].filter(Boolean).join(' ') || null, disabled: disabled || busy, onclick, id }, label);
+function button(label, onclick, { primary, disabled, cls, id, title } = {}) {
+  return h('button', { type: 'button', class: [primary && 'primary', cls].filter(Boolean).join(' ') || null, disabled: disabled || busy, onclick, id, title }, label);
 }
 
 function sqlTable(t) {
@@ -269,21 +333,24 @@ function render() {
     if (selection?.[0] != null) try { again.setSelectionRange(selection[0], selection[1]); } catch { /* not a text field */ }
   }
   afterRender();
+  pollWhileWriting();
 }
 
 function header() {
   const s = state?.session;
   const inSession = state && state.phase !== 'home';
+  // MyHub's own header already shows the module's name, so this bar is just progress and navigation.
+  const meter = s && h('span', { class: 'meter' }, h('span'));
+  if (meter) meter.firstChild.style.width = `${Math.round(100 * Math.max(0, s.position - 1) / Math.max(1, s.total))}%`;
   return h('div', { class: 'bar' },
-    h('span', { class: 'brand' }, 'Quizzler'),
-    s && view === 'study' && state.phase !== 'finished'
-      ? h('span', { class: 'progress' }, `${s.position} of ${s.total} · ${s.correct}/${s.answered} right · ${s.description}`)
-      : null,
-    h('span', { class: 'spacer' }),
     token && h('div', { class: 'tabs' },
       h('button', { type: 'button', class: `tab ${view === 'study' ? 'active' : ''}`, onclick: () => { view = 'study'; notice = null; refresh(); } }, 'Study'),
       h('button', { type: 'button', class: `tab ${view === 'stats' ? 'active' : ''}`, onclick: () => { notice = null; showStats(); } }, 'Stats')),
-    inSession && view === 'study' && state.phase !== 'finished' ? button('End session', endSession) : null);
+    s && view === 'study' && state.phase !== 'finished'
+      ? h('span', { class: 'progress' }, meter, `${s.position} of ${s.total} · ${s.correct}/${s.answered} right · ${s.description}`)
+      : null,
+    h('span', { class: 'spacer' }),
+    inSession && view === 'study' && state.phase !== 'finished' ? button('End session', endSession, { cls: 'ghost' }) : null);
 }
 
 function noToken() {
@@ -377,7 +444,8 @@ function questionView() {
 
   const card = h('div', { class: 'card' },
     h('div', { class: 'meta' },
-      h('span', null, q.kindLabel), '·', h('span', null, q.topic), '·', h('span', null, `difficulty ${q.difficulty}`),
+      h('span', { class: 'pill' }, q.kindLabel), h('span', { class: 'pill' }, q.topic),
+      h('span', { class: 'pill' }, `difficulty ${q.difficulty}`),
       q.isNew ? h('span', { class: 'badge' }, 'NEW') : null),
     mdBlock(q.prompt, 'prompt'),
     q.tablesError ? h('div', { class: 'notice error' }, q.tablesError) : null,
@@ -397,10 +465,11 @@ function syncDrafts(q) {
     runError = null;
   }
   if (typed?.questionId !== q.id) typed = { questionId: q.id, text: '' };
-  if (explain && explain.questionId !== q.id) {
-    explain.controller?.abort();
-    explain = null;
+  if (live && live.questionId !== q.id) {
+    live.controller?.abort();
+    live = null;
   }
+  for (const k of demoRuns.keys()) if (!k.startsWith(q.id + ':')) demoRuns.delete(k);
   if (state.phase === 'question') flagging = false;
 }
 
@@ -549,9 +618,6 @@ function feedbackCard(q, f) {
     if (f.canEasy) acts.push(button(key('E', 'Too easy'), () => complete('easy')));
     if (f.canOverride) acts.push(button(key('O', 'I was actually right'), () => complete('override')));
   }
-  const explainLabel = f.state === 'incorrect' ? 'Ask Claude what I got wrong, in depth' : 'Ask Claude to explain it in depth';
-  if (f.canExplain && !(explain && explain.questionId === q.id && (explain.running || explain.text)))
-    acts.push(button(key('X', explainLabel), explainMistake));
   acts.push(f.flagged ? h('span', { class: 'sub small' }, 'Flagged, thanks.') : button(key('F', 'Flag question'), () => { flagging = true; render(); }));
 
   return h('div', { class: 'card' },
@@ -559,21 +625,252 @@ function feedbackCard(q, f) {
     answer,
     sqlBlock,
     mdBlock(f.explanation, 'explanation'),
+    claudeCard(q, f),
     h('div', { class: 'actions' }, acts),
     flagging ? flagBox() : null,
-    explain ? h('div', { class: 'explain', id: 'explain' }, explainContent()) : null);
+    f.explain.via ? null : h('div', { class: 'claude-off' },
+      'Claude explanations use Claude Code, the same one as MyHub\'s Claude page. Install it and sign in with your Claude account to turn them on.'));
 }
 
-function explainContent() {
+// ---------- Claude's thread
+
+/** The turns to show: the server's thread, plus the reply this page is streaming right now. */
+function claudeTurns(q, f) {
+  const turns = f.explain.turns.map((t, i) => ({ ...t, index: i }));
+  if (live && live.questionId === q.id) {
+    const shown = turns.filter(t => !t.running && !t.error);
+    const text = live.text.split('\0')[0];
+    shown.push({ kind: live.kind, text, error: live.error, running: !live.error, index: shown.length, streaming: true });
+    return shown;
+  }
+  return turns;
+}
+
+/**
+ * Open/closed state of the "Extended explanation" drop-down, per question. Unset: a saved explanation (from an earlier
+ * visit) starts closed, one written while you watch starts open.
+ */
+const claudeOpen = new Map();
+
+function isClaudeOpen(q, turns) {
+  if (claudeOpen.has(q.id)) return claudeOpen.get(q.id);
+  return turns.some(t => !t.saved);
+}
+
+/** X: open/close the saved explanation, or ask for one if there's none yet. */
+function toggleClaude() {
+  const q = state?.question, f = state?.feedback;
+  if (!q || !f) return;
+  const turns = claudeTurns(q, f);
+  if (!turns.length) {
+    if (f.explain.canAsk && !live) { claudeOpen.set(q.id, true); askClaude('first'); }
+    return;
+  }
+  claudeOpen.set(q.id, !isClaudeOpen(q, turns));
+  renderClaude();
+}
+
+/** Deletes the saved explanation and has Claude write it again. */
+async function regenerate() {
+  const id = qid();
+  if (!id || live) return;
+  try {
+    state = await api('/api/explain/forget', { questionId: id });
+  } catch (e) {
+    notice = { kind: 'error', text: e.message };
+    render();
+    return;
+  }
+  claudeOpen.set(id, true);
+  askClaude('first');
+}
+
+function claudeCard(q, f) {
+  const turns = claudeTurns(q, f);
+  if (!turns.length && !f.explain.canAsk) return null;
+  return h('section', { class: 'claude', id: 'claude' }, claudeContent(q, f, turns));
+}
+
+function claudeContent(q, f, turns) {
+  const busyWriting = turns.some(t => t.running);
+  const canFollow = f.explain.canFollowUp && !live;
+  const open = turns.length > 0 && isClaudeOpen(q, turns);
+  const saved = turns.length > 0 && turns.every(t => t.saved);
+  const via = turns.find(t => t.via)?.via ?? f.explain.via;
+
+  const head = h('button', {
+    class: `claude-head ${open ? 'open' : ''}`,
+    type: 'button',
+    'aria-expanded': String(open),
+    title: turns.length ? 'Show or hide (X)' : 'Ask Claude to write it (X)',
+    onclick: toggleClaude,
+  },
+    h('span', { class: 'chev' }, turns.length ? '▸' : '+'),
+    h('span', { class: 'title' }, 'Extended explanation'),
+    saved ? h('span', { class: 'pill' }, 'saved') : null,
+    h('span', { class: 'spacer' }),
+    turns.length
+      ? h('span', { class: 'via' }, via ? `by Claude · ${via}` : 'by Claude')
+      : h('span', { class: 'ask' }, h('kbd', null, 'X'), ' Ask Claude'));
+  if (!open) return [head];
+
   return [
-    h('div', { class: 'label' }, 'Claude'),
-    explain.text ? h('div', { class: 'md', html: md(explain.text) }) : explain.running ? h('div', { class: 'sub' }, 'Thinking…') : null,
-    explain.error ? h('div', { class: 'err' }, explain.error) : null];
+    head,
+    turns.map((t, i) => h('div', { class: 'turn' },
+      i === 0 && t.kind === 'first' ? null : h('div', { class: 'kind' }, KIND_LABEL[t.kind] ?? 'Explanation'),
+      t.text ? replyBlocks(q.id, t.index, t.text, t.running) : null,
+      t.running ? h('div', { class: 'thinking' }, h('span', { class: 'dots' }, h('i'), h('i'), h('i')), t.text ? 'Writing…' : 'Thinking…') : null,
+      t.error ? h('div', { class: 'err' }, t.error) : null)),
+    canFollow ? h('div', { class: 'followups' },
+      h('span', { class: 'sub small' }, 'Keep going:'),
+      button(key('M', 'More code examples'), () => askClaude('more-examples')),
+      button(key('D', 'Go deeper'), () => askClaude('deeper')),
+      button(key('B', 'Both'), () => askClaude('both')),
+      h('span', { class: 'spacer' }),
+      f.explain.via ? button('Regenerate', regenerate, { cls: 'small ghost', title: 'Delete the saved explanation and ask Claude again' }) : null) : null,
+    busyWriting ? null : turns.some(t => t.error) && f.explain.canAsk && !live
+      ? h('div', { class: 'followups' }, button('Try again', () => askClaude('first'), { primary: true })) : null];
 }
 
-function renderExplain() {
-  const box = document.getElementById('explain');
-  if (box && explain) box.replaceChildren(...explainContent().filter(Boolean));
+/** Re-draws only Claude's card (while streaming or running a demo), so focus and the rest of the page stay put. */
+function renderClaude() {
+  if (state?.phase !== 'feedback') return;
+  const q = state.question, f = state.feedback;
+  const box = document.getElementById('claude');
+  const turns = claudeTurns(q, f);
+  if (!box) { render(); return; }
+  box.replaceChildren(...claudeContent(q, f, turns).flat(Infinity).filter(Boolean));
+}
+
+/** Splits a reply into prose and fenced code blocks. An unclosed fence (still streaming) runs to the end. */
+function splitBlocks(text) {
+  const blocks = [];
+  const fence = /^[ \t]*```[ \t]*([\w#+-]*)[ \t]*$/gm;
+  let pos = 0, inCode = false, lang = '', m;
+  const add = piece => {
+    piece = inCode ? piece.replace(/^\r?\n/, '').replace(/\s+$/, '') : piece.trim();
+    if (piece) blocks.push(inCode ? { code: piece, lang: lang.toLowerCase() } : { prose: piece });
+  };
+  while ((m = fence.exec(text))) {
+    add(text.slice(pos, m.index));
+    if (!inCode) lang = m[1];
+    inCode = !inCode;
+    pos = m.index + m[0].length;
+  }
+  add(text.slice(pos));
+  return blocks;
+}
+
+const DEMO_LANG = {
+  csharp: { label: 'C# demo', hl: 'csharp', run: 'csharp' }, cs: { label: 'C# demo', hl: 'csharp', run: 'csharp' },
+  'c#': { label: 'C# demo', hl: 'csharp', run: 'csharp' },
+  'csharp-fragment': { label: 'C# (sketch, not runnable)', hl: 'csharp' },
+  sql: { label: 'SQL demo', hl: 'sql', run: 'sql' }, sqlite: { label: 'SQL demo', hl: 'sql', run: 'sql' },
+  text: { label: 'Diagram', diagram: true }, '': { label: 'Code' },
+};
+
+function replyBlocks(questionId, turnIndex, text, writing) {
+  const blocks = splitBlocks(text);
+  return blocks.map((b, i) => {
+    if (b.prose) return proseWithSections(b.prose);
+    const spec = DEMO_LANG[b.lang] ?? { label: b.lang, hl: null };
+    const runKey = `${questionId}:${turnIndex}:${i}`;
+    const run = demoRuns.get(runKey);
+    const stillWriting = writing && i === blocks.length - 1;
+    const pre = h('pre', { class: 'code' });
+    pre.append(highlight(b.code, spec.hl));
+    return h('figure', { class: `demo ${spec.diagram ? 'diagram' : ''}` },
+      h('div', { class: 'demo-head' },
+        h('span', { class: 'lang' }, spec.label),
+        h('span', { class: 'spacer' }),
+        button('Copy', e => copyText(b.code, e.currentTarget), { cls: 'small ghost' }),
+        spec.run ? button(run?.running ? 'Running…' : run?.result || run?.error ? '▶ Run again' : '▶ Run',
+          () => runDemo(runKey, spec.run, b.code), { cls: 'small', disabled: stillWriting || run?.running }) : null),
+      pre,
+      run && !run.running ? demoOutput(run, spec.run) : null);
+  });
+}
+
+/** Prose from a reply. A line that's only a bold label ("**Context**") becomes a section heading. */
+function proseWithSections(text) {
+  const out = [];
+  let para = [];
+  const flush = () => {
+    const body = para.join('\n').trim();
+    if (body) out.push(h('div', { class: 'prose', html: md(body) }));
+    para = [];
+  };
+  for (const line of text.split('\n')) {
+    const m = /^\s*\*\*([^*]{2,40}?)\*\*:?\s*$/.exec(line);
+    if (m) { flush(); out.push(h('h4', { class: 'section' }, m[1])); } else para.push(line);
+  }
+  flush();
+  return out;
+}
+
+function demoOutput(run, language) {
+  if (run.error) return h('div', { class: 'demo-out' }, h('div', { class: 'errors' }, run.error));
+  const r = run.result;
+  if (language === 'sql') {
+    return h('div', { class: 'demo-out' },
+      r.error ? h('div', { class: 'errors' }, r.error) : null,
+      r.results.length ? [h('div', { class: 'label' }, r.results.length === 1 ? 'Result' : 'Results'), tables(r.results)] : null,
+      r.tables.length ? h('details', null, h('summary', null, `Tables after running (${r.tables.length})`), tables(r.tables)) : null);
+  }
+  return h('div', { class: 'demo-out' },
+    r.errors.length ? [h('div', { class: 'label' }, "Didn't compile"), h('div', { class: 'errors' }, r.errors.join('\n'))] : null,
+    !r.errors.length ? h('div', { class: 'label' }, 'Output') : null,
+    !r.errors.length ? h('pre', { class: 'out' }, r.output || '(nothing printed)') : null,
+    r.error ? h('div', { class: 'errors' }, r.error) : null);
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'Copied';
+  } catch {
+    btn.textContent = 'Copy failed';
+  }
+  setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+}
+
+// ---------- syntax highlighting for demos (no library: CSP allows nothing external)
+
+const CS_KEYWORDS = new Set(('abstract as async await base bool break byte case catch char checked class const continue decimal default ' +
+  'delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in init int interface ' +
+  'internal is lock long namespace new null object operator out override params private protected public readonly record ref ' +
+  'required return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked ' +
+  'unsafe ushort using var virtual void volatile when where while with yield get set value nameof').split(' '));
+const SQL_KEYWORDS = new Set(('select from where and or not null is in exists join left right inner outer full cross on as group by ' +
+  'order having limit offset union all intersect except distinct case when then else end insert into values update set delete ' +
+  'create table primary key integer int text real index unique references foreign default with recursive over partition rows ' +
+  'between like asc desc count sum avg min max coalesce cast drop alter view begin commit rollback').split(' '));
+
+/** Returns a fragment of spans. Text is always inserted as text, never as HTML. */
+function highlight(source, lang) {
+  const frag = document.createDocumentFragment();
+  if (!lang) { frag.append(source); return frag; }
+  const re = lang === 'sql'
+    ? /(--[^\n]*)|('(?:[^']|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g
+    : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(\$?@?"(?:[^"\\]|\\.|"")*"|'(?:[^'\\]|\\.)')|(\b\d+(?:\.\d+)?[fFdDmMlLuU]?\b)|([A-Za-z_]\w*)/g;
+  let pos = 0, m;
+  const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; frag.append(s); };
+  while ((m = re.exec(source))) {
+    if (m.index > pos) frag.append(source.slice(pos, m.index));
+    const [tok, com, str, num, word] = m;
+    if (com) {
+      // A comment after code on the same line is the trace ("// prints 3"); a whole-line comment is ordinary.
+      const lineStart = source.lastIndexOf('\n', m.index - 1) + 1;
+      span(source.slice(lineStart, m.index).trim() ? 'tok-trace' : 'tok-com', tok);
+    } else if (str) span('tok-str', tok);
+    else if (num) span('tok-num', tok);
+    else if (word && (lang === 'sql' ? SQL_KEYWORDS.has(word.toLowerCase()) : CS_KEYWORDS.has(word))) span('tok-kw', tok);
+    else if (word && lang !== 'sql' && /^[A-Z]/.test(word)) span('tok-type', tok);
+    else frag.append(tok);
+    pos = m.index + tok.length;
+  }
+  if (pos < source.length) frag.append(source.slice(pos));
+  return frag;
 }
 
 function flagBox() {
@@ -660,13 +957,19 @@ document.addEventListener('keydown', e => {
   else if (k === 'g' && f.canGuess) run(() => complete('guessed'));
   else if (k === 'e' && f.canEasy) run(() => complete('easy'));
   else if (k === 'o' && f.canOverride) run(() => complete('override'));
-  if (k === 'x' && f.canExplain) run(explainMistake);
+  const ex = f.explain;
+  if (k === 'x' && (ex.turns.length || (ex.canAsk && !live))) run(toggleClaude);
+  else if (k === 'm' && ex.canFollowUp && !live) run(() => askClaude('more-examples'));
+  else if (k === 'd' && ex.canFollowUp && !live) run(() => askClaude('deeper'));
+  else if (k === 'b' && ex.canFollowUp && !live) run(() => askClaude('both'));
   else if (k === 'f' && !f.flagged) run(() => { flagging = true; render(); });
 });
 
 // Due counts change with time: refresh the home screen when the module comes back into view.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && token && view === 'study' && (!state || state.phase === 'home')) refresh();
+  if (document.visibilityState !== 'visible' || !token) return;
+  loadTheme(); // the theme may have changed in MyHub's settings meanwhile
+  if (view === 'study' && (!state || state.phase === 'home')) refresh();
 });
 
-if (token) refresh(); else render();
+if (token) { loadTheme(); refresh(); } else render();

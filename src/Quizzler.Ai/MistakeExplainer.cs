@@ -32,7 +32,11 @@ public sealed class ClaudeMistakeExplainer(string apiKey, string? baseUrl = null
             Betas = ["server-side-fallback-2026-07-01"],
             Fallbacks = new Default(),
             System = MistakePrompt.System,
-            Messages = [new BetaUserMessageParam { Content = MistakePrompt.BuildUserMessage(request) }],
+            Messages = MistakePrompt.BuildConversation(request)
+                .Select(m => m.IsUser
+                    ? (BetaMessageParam)new BetaUserMessageParam { Content = m.Text }
+                    : new BetaAssistantMessageParam { Content = m.Text })
+                .ToList(),
         };
 
         var stream = client.Beta.Messages.CreateStreaming(parameters, cancellationToken).GetAsyncEnumerator(cancellationToken);

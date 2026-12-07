@@ -82,6 +82,21 @@ internal static class Migrations
         );
         CREATE INDEX ix_events_at ON events(at);
         """,
+
+        // 3: Claude's saved explanations, so a question is explained once and shown again whenever it comes back.
+        // question_hash = the question's content hash then: a reworded question gets a fresh explanation.
+        """
+        CREATE TABLE explanations (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            question_id   TEXT NOT NULL,
+            question_hash TEXT,
+            kind          TEXT NOT NULL,
+            text          TEXT NOT NULL,
+            via           TEXT,
+            created_at    INTEGER NOT NULL
+        );
+        CREATE INDEX ix_explanations_question ON explanations(question_id);
+        """,
     ];
 
     public static int LatestVersion => Scripts.Length;
