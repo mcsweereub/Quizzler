@@ -4,7 +4,7 @@
   "id": "quizzler-dev",
   "name": "Quizzler (dev)",
   "description": "Quizzler's web backend, run from source.",
-  "icon": "code",
+  "icon": "lightbulb",
   "backend": {
     "kind": "dotnet",
     "project": ".",
