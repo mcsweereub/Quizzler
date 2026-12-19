@@ -12,6 +12,10 @@ public sealed class ExplainException(string message, Exception? inner = null) : 
 public interface IMistakeExplainer
 {
     IAsyncEnumerable<string> ExplainAsync(MistakeRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>One message with its own system prompt (e.g. marking a written answer, see <see cref="AnswerAssessor"/>).</summary>
+    IAsyncEnumerable<string> AskAsync(string system, string message, CancellationToken cancellationToken = default) =>
+        throw new ExplainException("This way of reaching Claude can't mark answers.");
 }
 
 /// <param name="baseUrl">Tests only: send requests to a local listener instead of the real API.</param>
@@ -19,7 +23,14 @@ public sealed class ClaudeMistakeExplainer(string apiKey, string? baseUrl = null
 {
     public const string Model = "claude-opus-5-5";
 
-    public async IAsyncEnumerable<string> ExplainAsync(MistakeRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<string> ExplainAsync(MistakeRequest request, CancellationToken cancellationToken = default) =>
+        StreamAsync(MistakePrompt.System, MistakePrompt.BuildConversation(request), cancellationToken);
+
+    public IAsyncEnumerable<string> AskAsync(string system, string message, CancellationToken cancellationToken = default) =>
+        StreamAsync(system, [(true, message)], cancellationToken);
+
+    private async IAsyncEnumerable<string> StreamAsync(string system, IReadOnlyList<(bool IsUser, string Text)> conversation,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var client = baseUrl is null ? new AnthropicClient { ApiKey = apiKey } : new AnthropicClient { ApiKey = apiKey, BaseUrl = baseUrl };
         var parameters = new MessageCreateParams
@@ -31,8 +42,8 @@ public sealed class ClaudeMistakeExplainer(string apiKey, string? baseUrl = null
             // If a safety classifier declines (unlikely for flashcards), the API retries on a fallback model in the same call.
             Betas = ["server-side-fallback-2026-07-01"],
             Fallbacks = new Default(),
-            System = MistakePrompt.System,
-            Messages = MistakePrompt.BuildConversation(request)
+            System = system,
+            Messages = conversation
                 .Select(m => m.IsUser
                     ? (BetaMessageParam)new BetaUserMessageParam { Content = m.Text }
                     : new BetaAssistantMessageParam { Content = m.Text })

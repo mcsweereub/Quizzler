@@ -1,0 +1,768 @@
+{
+  "$schema": "../../schema/questions.schema.json",
+  "questions": [
+    {
+      "id": "design-architecture-0001",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 2,
+      "tags": ["clean-architecture", "onion-architecture", "dependencies"],
+      "prompt": "In Clean (or Onion) architecture, which way do source-code dependencies point?",
+      "answer": "Inwards, toward the domain",
+      "accepted": ["inwards", "inward", "toward the domain", "towards the domain", "inward to the domain"],
+      "distractors": ["Outwards, toward the infrastructure", "Downwards, from the UI to the data access layer", "Both ways, between adjacent layers"],
+      "explanation": "The domain and use cases sit at the centre and know nothing about databases, web frameworks or queues. Outer layers implement interfaces defined by the inner ones (Dependency Inversion). Classic layered architecture points downwards instead, so the business logic ends up depending on data access."
+    },
+    {
+      "id": "design-architecture-0002",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 2,
+      "tags": ["hexagonal-architecture", "ports-and-adapters"],
+      "prompt": "Which architecture style, also called Ports and Adapters, puts the application core behind interfaces that the UI, database and messaging adapters plug into?",
+      "answer": "Hexagonal architecture",
+      "accepted": ["hexagonal", "ports and adapters"],
+      "distractors": ["Layered (n-tier) architecture", "Microkernel architecture", "Model-View-Controller"],
+      "explanation": "Alistair Cockburn's hexagonal architecture treats every external actor the same: driving adapters (HTTP, tests) call the core through ports, and the core calls driven adapters (database, email) through ports it owns. That's why the core can be tested without any infrastructure."
+    },
+    {
+      "id": "design-architecture-0003",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["vertical-slice-architecture", "code-organisation"],
+      "prompt": "Which approach organises code by feature, keeping each request's handler, validation and data access together, instead of by technical layer?",
+      "answer": "Vertical slice architecture",
+      "accepted": ["vertical slices", "vertical slice"],
+      "distractors": ["Layered architecture", "Hexagonal architecture", "Modular monolith"],
+      "explanation": "In vertical slice architecture, each feature (e.g. `PlaceOrder`) is a self-contained slice from endpoint to database, so a change usually touches one folder. A modular monolith is a coarser idea: big business modules, each of which could be organised in slices or in layers."
+    },
+    {
+      "id": "design-architecture-0004",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["vertical-slice-architecture", "layered-architecture", "trade-offs"],
+      "prompt": "Layered architecture versus vertical slices: what's the trade-off?",
+      "answer": "Layers keep each technical concern in one place and enforce consistency, but one feature change touches every layer, and shared abstractions (generic services and repositories) grow to fit everyone. Slices keep a feature's code together and let each one be as simple or complex as it needs, at the cost of some duplication and less uniformity across features.",
+      "distractors": [
+        "Layers are always faster at runtime because calls stay inside one layer; slices add network hops between features.",
+        "Slices can't share any code at all, so even logging and validation must be copied into every feature.",
+        "There's no real trade-off: vertical slices are just layers with the folders renamed."
+      ],
+      "recall": "self",
+      "explanation": "The deciding question is what changes together. Most changes are features, which favours slices; layering suits apps where technical consistency matters more. Many codebases mix them: slices for application features over a shared domain model."
+    },
+    {
+      "id": "design-architecture-0005",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 2,
+      "tags": ["modular-monolith"],
+      "prompt": "What is a modular monolith?",
+      "answer": "A single deployable application split into modules with explicit boundaries: each owns its data and logic and talks to the others only through public interfaces or events.",
+      "distractors": [
+        "A monolith that runs several identical copies behind a load balancer.",
+        "A set of microservices that share one database.",
+        "A monolith with a separate database table for every class."
+      ],
+      "recall": "self",
+      "explanation": "The modules are separated like services would be (no reaching into another module's tables or internals), but they're deployed as one process and call each other in memory. Several copies behind a load balancer is just horizontal scaling, which any app can do."
+    },
+    {
+      "id": "design-architecture-0006",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["modular-monolith", "microservices", "trade-offs"],
+      "prompt": "Why do many teams start with a modular monolith rather than microservices?",
+      "answer": "You get clear module boundaries without the costs of distribution (network failures, distributed transactions, extra deployments, monitoring and on-call). Boundaries are cheap to move while the domain is still being learned, and a well-separated module can be extracted into a service later if it really needs independent scaling or deployment.",
+      "distractors": [
+        "Because monoliths can't be scaled horizontally, so starting small avoids paying for servers.",
+        "Because microservices can only be written in different languages, which small teams can't support.",
+        "Because a monolith never needs to be split later, so starting with one avoids any future migration."
+      ],
+      "recall": "self",
+      "explanation": "Getting service boundaries wrong is expensive: moving a boundary means changing APIs and migrating data between services. Inside one codebase it's a refactor. \"Monolith first\" (Martin Fowler) is the usual advice unless independent teams or scaling needs are clear from day one."
+    },
+    {
+      "id": "design-architecture-0007",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["cqrs"],
+      "prompt": "Which pattern separates the model used to change data (commands) from the model used to read it (queries)?",
+      "answer": "CQRS",
+      "accepted": ["Command Query Responsibility Segregation"],
+      "distractors": ["Event sourcing", "Repository", "Unit of Work"],
+      "explanation": "Command Query Responsibility Segregation lets writes go through a rich domain model while reads use simple, denormalised projections (often plain SQL or a separate read store). It's often paired with event sourcing but doesn't require it: two models over the same database is still CQRS."
+    },
+    {
+      "id": "design-architecture-0008",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 4,
+      "tags": ["cqrs", "trade-offs", "eventual-consistency"],
+      "prompt": "What does CQRS cost, and when is it worth it?",
+      "answer": "Cost: two models to build and keep in sync, and with a separate read store, eventual consistency (users may not see their own write right away), more infrastructure and harder debugging. Worth it when reads and writes differ a lot in shape or scale: complex business rules on writes, many denormalised read views, or far more reads than writes. Not for simple CRUD.",
+      "distractors": [
+        "No real cost: CQRS always makes code simpler because each model has fewer methods.",
+        "It always needs event sourcing and a message broker, so it's only worth it in microservices.",
+        "Its only cost is performance: reads get slower because they go through the command model."
+      ],
+      "recall": "self",
+      "explanation": "The lightest form of CQRS (separate command handlers and query handlers over one database) costs little and is common. The heavy form (separate read databases updated by events) is where the consistency and operational costs come in, so it has to be justified by real read/write asymmetry."
+    },
+    {
+      "id": "design-architecture-0009",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["event-sourcing"],
+      "prompt": "Which pattern stores every change to an entity as an immutable event and rebuilds the current state by replaying those events?",
+      "answer": "Event sourcing",
+      "distractors": ["CQRS", "Change data capture", "Audit logging"],
+      "explanation": "With event sourcing the event log *is* the source of truth (`OrderPlaced`, `ItemAdded`, `OrderShipped`), and current state is derived from it. An audit log is a side record next to the real state, and change data capture streams changes out of a normal state-based database."
+    },
+    {
+      "id": "design-architecture-0010",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 4,
+      "tags": ["event-sourcing", "trade-offs"],
+      "prompt": "What do you gain and what do you pay for with event sourcing?",
+      "answer": "Gain: a complete history (audit, debugging, \"what was the state on date X\"), and new read models built later by replaying old events. Pay: events are a permanent contract you must version, querying needs projections (eventual consistency), long streams need snapshots to load quickly, deleting personal data (GDPR) is awkward, and it's harder for a team to learn.",
+      "distractors": [
+        "Gain: faster writes and reads than any normal database; pay: nothing beyond extra disk space.",
+        "Gain: no need for a database at all; pay: events can't be stored durably.",
+        "Gain: no schema changes ever; pay: you can't build reporting views from the events."
+      ],
+      "recall": "self",
+      "explanation": "Event sourcing pays off in domains where history matters for the business (finance, ledgers, workflows). Elsewhere, an ordinary state-based model plus an audit table usually gives most of the benefit for a fraction of the complexity."
+    },
+    {
+      "id": "design-architecture-0011",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["ddd", "aggregates", "consistency"],
+      "prompt": "In domain-driven design, what is a cluster of objects that's changed as one unit, with a single root entity as the only entry point and rules that must hold at the end of every transaction?",
+      "answer": "Aggregate",
+      "accepted": ["an aggregate", "aggregate root"],
+      "distractors": ["Value object", "Bounded context", "Entity"],
+      "explanation": "An `Order` aggregate (root) owns its `OrderLine`s: code outside goes through `order.AddLine(...)`, so rules like \"total under the credit limit\" are always enforced. Keep aggregates small and reference other aggregates by id: one transaction should change one aggregate, and anything else follows through events."
+    },
+    {
+      "id": "design-architecture-0012",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["ddd", "bounded-context"],
+      "prompt": "In DDD, what is a boundary inside which a model and its terms have one consistent meaning, so that \"Customer\" can mean something different to Billing than to Support?",
+      "answer": "Bounded context",
+      "accepted": ["a bounded context"],
+      "distractors": ["Aggregate", "Ubiquitous language", "Module"],
+      "explanation": "Rather than one giant shared model, each bounded context has its own model, and they're integrated through explicit translations. The ubiquitous language is the shared vocabulary used *within* one bounded context. Bounded contexts are a common starting point for microservice boundaries."
+    },
+    {
+      "id": "design-architecture-0013",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["ddd", "anti-corruption-layer", "legacy-integration"],
+      "prompt": "Which DDD pattern puts a translation layer between your model and a legacy or external system, so its concepts and quirks don't leak into your domain?",
+      "answer": "Anti-corruption layer",
+      "accepted": ["ACL", "anticorruption layer"],
+      "distractors": ["Shared kernel", "Customer-supplier", "Published language"],
+      "explanation": "The anti-corruption layer converts the other system's data and calls into your own terms, so a change on their side is absorbed in one place. A shared kernel is the opposite trade: two contexts deliberately share part of a model and have to coordinate changes to it."
+    },
+    {
+      "id": "design-architecture-0014",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["strangler-fig", "legacy-migration"],
+      "prompt": "Which migration pattern replaces a legacy system gradually, routing more and more functionality to a new system until the old one can be switched off?",
+      "answer": "Strangler fig",
+      "accepted": ["strangler fig pattern", "strangler", "strangler pattern"],
+      "distractors": ["Big-bang rewrite", "Blue-green deployment", "Canary release"],
+      "explanation": "A proxy or gateway in front of the old system sends one route or feature at a time to the new implementation, so value is delivered early and each step can be rolled back. Big-bang rewrites are risky because nothing ships until everything works, while the old system keeps changing underneath."
+    },
+    {
+      "id": "design-architecture-0015",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 4,
+      "tags": ["repository-pattern", "ef-core", "trade-offs"],
+      "prompt": "Should you wrap EF Core's `DbContext` in your own generic `IRepository<T>`? Explain the trade-off.",
+      "answer": "Usually not: `DbContext` is already a unit of work and `DbSet<T>` a repository, so a generic wrapper mostly hides useful features (Include, projections, AsNoTracking, batching) or leaks them anyway by returning IQueryable. Specific, domain-shaped repositories (e.g. `IOrderRepository.GetWithLines(id)`) are worth it when you want persistence kept out of the domain layer or might change data stores. For tests, a real test database is usually better than mocking a repository.",
+      "distractors": [
+        "Always: EF Core can't be used from a service class without a repository in between.",
+        "Always: a generic repository makes queries faster, because EF Core caches them per repository.",
+        "Never wrap it: repositories are deprecated in .NET 8 and DbContext must be injected everywhere."
+      ],
+      "recall": "self",
+      "explanation": "The argument is about value versus cost. A generic layer duplicates what EF Core already provides; a narrow, intention-revealing interface can still earn its keep at architectural boundaries. Mocked repositories also tend to hide bugs that only show up in real SQL translation."
+    },
+    {
+      "id": "design-architecture-0016",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 2,
+      "tags": ["adr", "documentation"],
+      "prompt": "What is an Architecture Decision Record (ADR)?",
+      "answer": "A short document, kept with the code, that records one significant architecture decision: its context, the options considered, the decision and its consequences.",
+      "distractors": [
+        "A diagram of every class in the system, regenerated on each build.",
+        "A log of every production deployment and who approved it.",
+        "A contract that freezes the architecture so it can't change without a rewrite."
+      ],
+      "recall": "self",
+      "explanation": "ADRs capture *why* the system is the way it is, so newcomers don't undo decisions without knowing their reasons. They're immutable once accepted: a reversal is a new ADR that supersedes the old one, which keeps the history."
+    },
+    {
+      "id": "design-architecture-0017",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 2,
+      "tags": ["coupling", "cohesion"],
+      "prompt": "Good module design aims for low coupling and ____ cohesion.",
+      "answer": "high",
+      "distractors": ["low", "zero", "loose"],
+      "explanation": "Cohesion is how closely the things inside one module belong together; coupling is how much modules depend on each other. High cohesion with low coupling means a change usually stays inside one module. \"Loose\" describes coupling, not cohesion."
+    },
+    {
+      "id": "design-architecture-0018",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 4,
+      "tags": ["mediator", "mediatr", "trade-offs"],
+      "prompt": "What are the trade-offs of sending every request through an in-process mediator (a MediatR-style `Send(command)`) instead of calling services directly?",
+      "answer": "Gains: thin controllers, one handler per use case, and a pipeline for cross-cutting behaviour (validation, logging, transactions) in one place. Costs: indirection that hides the call graph (\"go to definition\" lands on Send), a missing handler shows up only at runtime instead of compile time, and boilerplate for small apps; directly injected services are often enough.",
+      "distractors": [
+        "It makes calls asynchronous and distributed, so handlers can run on other servers automatically.",
+        "It removes all coupling: the caller no longer depends on the command's shape either.",
+        "There's no runtime cost or indirection, because the mediator is compiled away."
+      ],
+      "recall": "self",
+      "explanation": "A mediator is an in-process dispatcher, not messaging: it's still a synchronous call in the same process. It suits apps with many use cases sharing cross-cutting behaviour; in small apps, decorators or middleware can give the same pipeline without the indirection."
+    },
+    {
+      "id": "design-architecture-0019",
+      "type": "concept",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": ["conways-law", "team-topologies"],
+      "prompt": "Which law says a system's structure tends to mirror the communication structure of the organisation that builds it?",
+      "answer": "Conway's law",
+      "accepted": ["Conway's", "Conways law"],
+      "distractors": ["Brooks's law", "Hyrum's law", "Postel's law"],
+      "explanation": "Melvin Conway observed it in 1968: three teams building a compiler tend to produce a three-pass compiler. The \"inverse Conway manoeuvre\" uses it on purpose, shaping teams around the architecture you want. Brooks's law is about adding people to a late project, and Hyrum's law is about users depending on every observable behaviour of an API."
+    },
+    {
+      "id": "design-architecture-0020",
+      "type": "scenario",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": [
+        "clean-architecture",
+        "dependency-inversion",
+        "testing"
+      ],
+      "passage": "A team maintains an order-pricing service. The `Order` class in the Domain project carries EF Core attributes (`[Table]`, `[Column]`), and its `CalculateTotal()` method opens a `SqlConnection` to look up the customer's discount tier. Controllers create `new PricingService()` directly.\n\nUnit tests for pricing need a real SQL Server, so most pricing rules aren't tested at all. The company now wants discounts to come from a separate Loyalty service over HTTP, and the team estimates the change will touch almost every class in the solution.",
+      "prompt": "What is the core design problem, and how would you restructure the code so the pricing rules can be unit-tested and the discount lookup can move to the Loyalty service without changing them?",
+      "rubric": [
+        "The business rules depend directly on infrastructure (EF Core, SQL): dependencies point the wrong way.",
+        "Define an abstraction the core owns (a port such as `IDiscountProvider`) and make pricing depend only on it.",
+        "Implement it in an outer infrastructure layer (a SQL adapter now, a Loyalty HTTP adapter later) and inject it with dependency injection.",
+        "Keep persistence mapping out of domain classes, e.g. configure EF Core in the infrastructure project with the Fluent API.",
+        "Pricing can then be unit-tested with a fake provider, and swapping adapters leaves the rules untouched."
+      ],
+      "answer": "The pricing rules are welded to infrastructure: the domain knows about EF Core and opens SQL connections itself, so the high-level policy depends on low-level details. That's why it can't be tested without a database and why changing where discounts come from ripples everywhere.\n\nInvert the dependency. In the core, define what pricing needs in its own terms, e.g. `IDiscountProvider.GetDiscountAsync(customerId)`, and have `PricingService` take it through its constructor. Implement it in an Infrastructure project (`SqlDiscountProvider` today, `LoyaltyApiDiscountProvider` tomorrow) and register the implementation in the composition root. Move the EF mapping out of `Order` into `IEntityTypeConfiguration` classes so the domain references nothing. Pricing is then unit-tested with a fake provider, and the move to the Loyalty service is one new adapter plus one DI registration.",
+      "explanation": "This is the Dependency Inversion Principle, which Clean and Hexagonal architecture build on: the core owns the interfaces, and the infrastructure implements them. The common half-fix is to extract an interface but leave it in the infrastructure project, so the core still references infrastructure."
+    },
+    {
+      "id": "design-architecture-0021",
+      "type": "scenario",
+      "topic": "design/architecture",
+      "difficulty": 4,
+      "tags": [
+        "event-sourcing",
+        "cqrs",
+        "trade-offs"
+      ],
+      "passage": "A team of five is building a subscription billing system. The architect proposes event sourcing with CQRS for every part of it, including user profiles (name, avatar, notification preferences) and admin lookup tables such as the list of countries. The reasons given are \"a full audit trail everywhere\" and \"one consistent architecture\". Nobody on the team has used event sourcing before.\n\nThe billing side has real history needs: support staff handle disputes by working out the exact sequence of plan changes and proration, and finance asks questions like \"what did this customer's invoice look like on 3 March?\". In an early prototype, the product owner complained that after changing plan, the account page still showed the old plan for about a second.",
+      "prompt": "Evaluate the proposal. Where is event sourcing worth its cost in this system, where isn't it, and what should the team watch out for?",
+      "rubric": [
+        "Event sourcing fits the billing/subscription core: disputes, proration and point-in-time questions need the full history.",
+        "It is overkill for simple CRUD data such as profiles and lookup tables; an audit log or temporal table gives an audit trail far more cheaply.",
+        "The stale plan after a change is projection lag (eventual consistency) and needs handling, e.g. return the new state from the command or wait for the read model to catch up.",
+        "Costs to plan for: event versioning, rebuilding projections, snapshots for long streams, and the team's learning curve.",
+        "Different parts (bounded contexts or modules) can use different styles; consistency of architecture is not a reason to use event sourcing everywhere."
+      ],
+      "answer": "Event sourcing earns its keep in subscriptions and invoicing. Disputes need the exact sequence of plan changes, and \"the invoice on 3 March\" is a point-in-time rebuild, which is exactly what an append-only event stream gives you. Profiles and country lists are plain CRUD: the history nobody queries isn't worth event schemas, projections and replay. An audit table or SQL Server temporal tables cover \"who changed what\" there.\n\nThe one-second stale plan is the read model lagging behind the event store. Either return the new state from the command, or have the page wait for the projection to reach the version the command produced. Budget for the ongoing costs: events are stored forever, so their schemas need versioning or upcasting; projections must be rebuildable; long streams need snapshots; and a team new to the pattern needs time and probably a mature library. Choosing the style per module is good architecture, not inconsistency.",
+      "explanation": "Event sourcing pays off where the history is the domain (ledgers, billing, workflows) and costs a lot everywhere else. The usual mistakes are applying it system-wide for \"auditability\", and being surprised by the eventual consistency of the read side."
+    },
+    {
+      "id": "design-architecture-0022",
+      "type": "scenario",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": [
+        "modular-monolith",
+        "microservices",
+        "trade-offs"
+      ],
+      "passage": "A six-developer startup builds scheduling software for medical clinics. It's still looking for product-market fit, and features change weekly. The CTO wants to start with nine microservices (Appointments, Patients, Billing, Notifications, Staff, Rooms, Reporting, Auth and Integrations), each with its own repository, database and Kubernetes deployment, \"so we can scale later\".\n\nCurrent load is about 200 clinics with a peak of roughly 30 requests per second. Last month's main feature, \"rebook a cancelled appointment\", needed coordinated changes to Appointments, Patients and Notifications.",
+      "prompt": "Would you recommend microservices for this team right now? Justify your answer with the details given, and say what you would do instead.",
+      "rubric": [
+        "No: with six developers and about 30 requests per second, the scaling benefit doesn't apply, and the operational cost of nine services would dominate.",
+        "The boundaries are still moving (one feature cut across three services), so early service boundaries are likely wrong and expensive to change: a distributed monolith.",
+        "Recommend a modular monolith: one deployable with clear modules that each own their data and talk through defined interfaces.",
+        "Extract a service later when there is a concrete reason (independent scaling, separate team ownership, different release cadence); clean modules make that easier."
+      ],
+      "answer": "Not now. Microservices mainly buy independent deployment for independent teams and independent scaling, and this company has neither problem: one team of six and about 30 requests per second, which a single modest server handles. What they'd get is the cost: nine pipelines and databases, Kubernetes, distributed debugging, network failures and versioned contracts between services.\n\nWorse, the domain is still moving. \"Rebook a cancelled appointment\" touching three services shows the boundaries aren't settled, and boundaries drawn now would be wrong. Changing them later means coordinated releases across services, which is a distributed monolith. Build a modular monolith instead: one deployable, with modules like Appointments and Patients that own their own tables and call each other only through public interfaces or in-process events. Pull a module out into a service when there's a concrete reason, such as a part that needs to scale separately or a second team. The clean module boundary is what makes that extraction cheap.",
+      "explanation": "Microservices are an organisational and scaling tool with a high fixed cost. The common mistake is adopting them for scale you don't have, before the domain boundaries have settled."
+    },
+    {
+      "id": "design-architecture-0023",
+      "type": "scenario",
+      "topic": "design/architecture",
+      "difficulty": 3,
+      "tags": [
+        "ddd",
+        "anti-corruption-layer",
+        "legacy"
+      ],
+      "passage": "A new Orders module integrates with a 20-year-old ERP system that will be replaced within 18 months. Developers call the ERP's SOAP client directly from about 40 places in the module. ERP concepts have spread through the code: customer types are compared against codes like `\"K2\"` and `\"K7\"`, and an order is treated as shipped when `STATUS == 7 && FLAG_X != \"N\"`.\n\nEvery developer has to learn these quirks, bugs keep appearing when one call site interprets a code differently from another, and the team is worried about what the ERP replacement will do to the module.",
+      "prompt": "Analyse the risk in this design, and propose how the Orders module should integrate with the ERP instead.",
+      "rubric": [
+        "The ERP's model and quirks have leaked into the new domain, coupling it to a system that is about to be replaced.",
+        "Introduce an anti-corruption layer: one place that translates ERP codes and structures into the domain's own types (e.g. a `CustomerType` enum, `OrderStatus.Shipped`).",
+        "The domain depends on an interface it owns, and the ERP client sits behind it in the infrastructure.",
+        "When the ERP is replaced, only the translation layer changes; it also centralises the quirks, error handling and testing with fakes."
+      ],
+      "answer": "The Orders module speaks the ERP's language. Codes like `K2` and the `STATUS == 7 && FLAG_X` rule are scattered across 40 call sites, so every developer must know them, interpretations drift (hence the bugs), and replacing the ERP means touching all 40 places at once.\n\nPut an anti-corruption layer between them. The domain defines what it needs in its own terms, e.g. `IOrderFulfilment.GetStatusAsync(orderId)` returning `OrderStatus.Shipped`, and `CustomerType.Wholesale` instead of `\"K2\"`. A single ERP adapter in the infrastructure implements those interfaces and does all the translating and SOAP handling, with retries and error mapping in one place. Domain code and tests never see ERP types. When the replacement arrives, gradually as in the strangler fig pattern, you write a new adapter for the new system and the domain doesn't change.",
+      "explanation": "An anti-corruption layer protects a bounded context's model from a foreign one. Wrapping the SOAP client in a class that still returns ERP codes is not enough: the translation into the domain's own concepts is the point."
+    }
+  ],
+  "lessons": [
+    {
+      "id": "design-architecture-l01",
+      "topic": "design/architecture",
+      "title": "Dependency direction: from layers to Clean and Hexagonal architecture",
+      "summary": "Why business rules should not depend on databases and frameworks, how the Dependency Inversion Principle flips that, and what Ports and Adapters, Onion and Clean architecture all have in common.",
+      "minutes": 9,
+      "sections": [
+        {
+          "heading": "The problem layers were meant to solve",
+          "text": "Most applications start with the classic three layers: a presentation layer (controllers or pages), a business layer (the rules) and a data layer (SQL or EF Core). Each layer only calls the one below it. That's a real improvement over a tangle: UI code stays out of SQL, and you know where to look for things.\n\nBut look at which way the arrows point. The business layer calls the data layer, so it references the data layer's types: `DbContext`, entities shaped like tables, connection strings. The most valuable code in the system, the rules that make the business money, now depends on the most volatile and slowest-to-test code.\n\nThe symptoms are familiar:\n- Unit tests for a pricing rule need a database, so they're slow and nobody writes them.\n- Moving one lookup from SQL to an HTTP service touches business classes.\n- Framework upgrades (a new EF Core version, a new ORM) ripple through the rules."
+        },
+        {
+          "heading": "Inverting the dependency",
+          "text": "The Dependency Inversion Principle says: high-level policy should not depend on low-level details; both should depend on abstractions, and **the abstraction belongs to the high-level side**. In practice the business code defines the interface it needs, in its own words, and the infrastructure implements it.\n\n```csharp\n// Core: no reference to EF Core, HTTP or SQL.\npublic interface IDiscountProvider\n{\n    Task<decimal> GetDiscountAsync(CustomerId customer, CancellationToken ct);\n}\n\npublic sealed class PricingService(IDiscountProvider discounts)\n{\n    public async Task<Money> PriceAsync(Order order, CancellationToken ct)\n    {\n        var discount = await discounts.GetDiscountAsync(order.Customer, ct);\n        return order.Subtotal * (1 - discount);\n    }\n}\n\n// Infrastructure: references Core, never the other way round.\npublic sealed class SqlDiscountProvider(AppDbContext db) : IDiscountProvider { /* EF Core query */ }\n\n// Composition root (Program.cs) picks the implementation.\nbuilder.Services.AddScoped<IDiscountProvider, SqlDiscountProvider>();\n```\n\nAt runtime the call still goes from pricing to SQL. What changed is the **source-code dependency**: the SQL adapter now depends on the core (it implements the core's interface), and the core depends on nothing. That's the \"inversion\"."
+        },
+        {
+          "heading": "Ports and adapters (Hexagonal architecture)",
+          "text": "Alistair Cockburn's Hexagonal architecture names the pieces. The application core sits in the middle and talks to the outside world only through **ports**: interfaces the core defines. **Adapters** connect real technology to those ports.\n\n- **Driving adapters** call into the core: HTTP controllers, message consumers, a CLI, a test. They translate the outside request into a call on a use case.\n- **Driven adapters** are called by the core through ports it owns: the database, an email sender, another service's API.\n\nBecause every adapter plugs into a port, you can swap one without the core noticing: a SQL adapter for a Loyalty-service adapter, or for an in-memory fake in a unit test. The diagram below walks through a request."
+        },
+        {
+          "heading": "Onion and Clean architecture: the same idea as rings",
+          "text": "Onion architecture (Jeffrey Palermo) and Clean architecture (Robert C. Martin) draw the same thing as concentric rings: entities and domain rules in the centre, then use cases (application services), then interface adapters, with frameworks and drivers outermost. One rule holds them together, the **dependency rule**: source-code dependencies only point inward. Nothing in an inner ring knows a name from an outer ring.\n\nIn a .NET solution this usually becomes projects:\n- `Domain`: entities, value objects, domain rules. References nothing.\n- `Application`: use cases and the ports they need (`IDiscountProvider`, `IOrderRepository`). References Domain.\n- `Infrastructure`: EF Core, HTTP clients, adapters. References Application.\n- `Api`: controllers and the composition root. References everything and wires it up.\n\nProject references let the compiler enforce the rule: if Domain doesn't reference EF Core, nobody can put a `[Table]` attribute on an entity. Architecture tests (e.g. NetArchTest) can check the rest."
+        },
+        {
+          "heading": "What it costs, and when to skip it",
+          "text": "Indirection isn't free. You get interfaces with one implementation, mapping between layers (domain objects ↔ EF entities ↔ DTOs), and more files to navigate for a simple change. For a CRUD-heavy app where most features are \"read a table, show a form, save it\", strict rings mostly add ceremony; vertical slices (organising by feature, each handler doing its own data access) are often a better fit.\n\nA useful rule of thumb: **invert a dependency where the rule is valuable and the detail is volatile or slow to test**. Pricing rules versus a discount lookup that's about to move? Invert it. A settings page versus its table? Probably not.\n\nCommon misconceptions:\n- \"Clean architecture means wrapping EF Core in a generic repository.\" Not necessarily: `DbContext` is already a unit of work and repository. The ports should be shaped by what the use case needs.\n- \"The interface lives with its implementation.\" If `IDiscountProvider` sits in the Infrastructure project, the core still references infrastructure and nothing was inverted."
+        }
+      ],
+      "diagram": {
+        "nodes": [
+          {
+            "id": "client",
+            "label": "Browser",
+            "x": 0,
+            "y": 1,
+            "kind": "client"
+          },
+          {
+            "id": "api",
+            "label": "HTTP adapter (controller)",
+            "x": 1,
+            "y": 1
+          },
+          {
+            "id": "usecase",
+            "label": "Place order use case",
+            "x": 2,
+            "y": 1
+          },
+          {
+            "id": "rules",
+            "label": "Pricing rules",
+            "x": 2,
+            "y": 2
+          },
+          {
+            "id": "port",
+            "label": "IDiscountProvider (port)",
+            "x": 3,
+            "y": 1
+          },
+          {
+            "id": "sql",
+            "label": "SQL adapter",
+            "x": 4,
+            "y": 0
+          },
+          {
+            "id": "loyalty",
+            "label": "Loyalty HTTP adapter",
+            "x": 4,
+            "y": 1
+          },
+          {
+            "id": "fake",
+            "label": "Fake (unit tests)",
+            "x": 4,
+            "y": 2,
+            "kind": "note"
+          },
+          {
+            "id": "db",
+            "label": "Discounts DB",
+            "x": 5,
+            "y": 0,
+            "kind": "store"
+          },
+          {
+            "id": "loyaltysvc",
+            "label": "Loyalty service",
+            "x": 5,
+            "y": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "api",
+            "label": "POST /orders"
+          },
+          {
+            "from": "api",
+            "to": "usecase",
+            "label": "calls"
+          },
+          {
+            "from": "usecase",
+            "to": "rules",
+            "label": "uses"
+          },
+          {
+            "from": "usecase",
+            "to": "port",
+            "label": "needs"
+          },
+          {
+            "from": "sql",
+            "to": "port",
+            "label": "implements",
+            "dashed": true
+          },
+          {
+            "from": "loyalty",
+            "to": "port",
+            "label": "implements",
+            "dashed": true
+          },
+          {
+            "from": "fake",
+            "to": "port",
+            "label": "implements",
+            "dashed": true
+          },
+          {
+            "from": "sql",
+            "to": "db",
+            "label": "SQL"
+          },
+          {
+            "from": "loyalty",
+            "to": "loyaltysvc",
+            "label": "HTTP"
+          }
+        ],
+        "steps": [
+          {
+            "caption": "A request arrives at a **driving adapter**. The controller turns HTTP into a call on the use case: it knows the core, but the core knows nothing about HTTP.",
+            "highlight": [
+              "client",
+              "api",
+              "usecase",
+              "client>api",
+              "api>usecase"
+            ]
+          },
+          {
+            "caption": "The use case applies the **pricing rules**: plain C# with no framework types, so they can be tested in microseconds.",
+            "highlight": [
+              "usecase",
+              "rules",
+              "usecase>rules"
+            ]
+          },
+          {
+            "caption": "It needs a discount, so it calls a **port**: an interface the core owns and defines in its own terms.",
+            "highlight": [
+              "usecase",
+              "port",
+              "usecase>port"
+            ]
+          },
+          {
+            "caption": "Today the composition root plugs in the **SQL adapter**. Look at the arrow: the adapter depends on (implements) the port, not the other way round.",
+            "highlight": [
+              "sql",
+              "port",
+              "db",
+              "sql>port",
+              "sql>db"
+            ]
+          },
+          {
+            "caption": "Moving discounts to the Loyalty service means one new adapter and one changed DI registration. The use case and the rules don't change.",
+            "highlight": [
+              "loyalty",
+              "loyaltysvc",
+              "port",
+              "loyalty>port",
+              "loyalty>loyaltysvc"
+            ]
+          },
+          {
+            "caption": "In unit tests a **fake** implements the same port, so the rules run with no database at all.",
+            "highlight": [
+              "fake",
+              "port",
+              "usecase",
+              "rules",
+              "fake>port",
+              "usecase>port",
+              "usecase>rules"
+            ]
+          },
+          {
+            "caption": "Had the use case called SQL directly (the layered default), every one of these changes would have rippled into the rules.",
+            "highlight": [
+              "usecase",
+              "rules",
+              "db"
+            ],
+            "bad": true
+          }
+        ],
+        "after": 2
+      },
+      "checks": [
+        "design-architecture-0020"
+      ],
+      "questions": [
+        "design-architecture-0001",
+        "design-architecture-0002",
+        "design-architecture-0003",
+        "design-architecture-0004",
+        "design-architecture-0015",
+        "design-architecture-0017"
+      ]
+    },
+    {
+      "id": "design-architecture-l02",
+      "topic": "design/architecture",
+      "title": "CQRS and event sourcing: separating writes, reads and history",
+      "summary": "Why one model struggles to serve both writes and reads, what CQRS changes (and what it doesn't require), how event sourcing stores history instead of state, and what the read side's eventual consistency means for users.",
+      "minutes": 10,
+      "sections": [
+        {
+          "heading": "One model, two jobs",
+          "text": "In a typical application one set of entity classes does two different jobs. **Writes** need to enforce rules: a subscription can't be downgraded while a payment dispute is open, an order's total must match its lines. They touch one aggregate at a time, inside a small transaction. **Reads** want something else entirely: a dashboard joining five tables, a list sorted and filtered twelve ways, a report with totals.\n\nServing both from one model pulls it in opposite directions. Navigation properties and lazy loading get added for screens, rules get bypassed by \"just update the column\" endpoints, and queries fight the shape of objects designed for behaviour."
+        },
+        {
+          "heading": "CQRS: commands and queries take different paths",
+          "text": "Command Query Responsibility Segregation splits the two. **Commands** (`ChangePlan`, `CancelSubscription`) go through the domain model, which enforces the rules. **Queries** read from a model shaped for the screen: a SQL view, a Dapper query or a denormalised table, without loading aggregates.\n\n```csharp\n// Write side: load the aggregate, let it decide, save.\npublic async Task Handle(ChangePlan cmd, CancellationToken ct)\n{\n    var sub = await repository.GetAsync(cmd.SubscriptionId, ct);\n    sub.ChangePlan(cmd.NewPlan, clock.Now);   // throws if the rules say no\n    await repository.SaveAsync(sub, ct);\n}\n\n// Read side: no domain objects, just the data the page shows.\npublic Task<SubscriptionView> Handle(GetSubscription q, CancellationToken ct) =>\n    db.QuerySingleAsync<SubscriptionView>(\n        \"SELECT Plan, RenewsOn, MonthlyPrice FROM SubscriptionView WHERE Id = @Id\", new { q.Id });\n```\n\nCQRS doesn't require two databases, a message bus or event sourcing. Separate handlers over the same database is already CQRS, and it's often all a system needs. Separate read stores come in when reads need a different shape or scale from writes."
+        },
+        {
+          "heading": "Event sourcing: store what happened, not just where you ended up",
+          "text": "A normal table keeps only the current state: `Plan = 'Pro'`. Whatever happened before has been overwritten. Event sourcing stores the facts instead, as an append-only stream per aggregate: `SubscriptionStarted(Basic)`, `PlanChanged(Pro)`, `PaymentFailed`, `PlanChanged(Basic)`. Current state is computed by replaying (folding) the events:\n\n```csharp\npublic sealed class Subscription\n{\n    public string Plan { get; private set; } = \"\";\n    public bool InDispute { get; private set; }\n\n    public void Apply(object e)\n    {\n        switch (e)\n        {\n            case SubscriptionStarted s: Plan = s.Plan; break;\n            case PlanChanged c: Plan = c.NewPlan; break;\n            case DisputeOpened: InDispute = true; break;\n        }\n    }\n}\n```\n\nWhat you get: a complete audit trail for free, **point-in-time reconstruction** (\"what did this look like on 3 March?\" means replaying events up to that date), the ability to build new read models from old history, and much easier debugging of \"how did it get into this state?\"."
+        },
+        {
+          "heading": "Projections and eventual consistency",
+          "text": "With event sourcing the write side has no tables to query, so read models are built by **projectors**: processes that subscribe to new events and update tables shaped for queries. That update happens after the event is saved, usually milliseconds later, sometimes seconds under load. In between, a query sees the old state. That's **eventual consistency**, and it's a property of the design, not a bug.\n\nWays to keep users from noticing:\n- Return the new state (or the new version number) from the command, and render from that.\n- Have the page wait until the read model reaches the version the command produced (read-your-writes).\n- Update the UI optimistically and reconcile if the command fails."
+        },
+        {
+          "heading": "What it costs",
+          "text": "Event sourcing is a big commitment:\n- **Events are forever.** Renaming a field or splitting an event means versioning: keeping old event types readable, or upcasting them when they're loaded.\n- **Long streams get slow to replay**, so you add snapshots.\n- **Projections must be rebuildable**, which means tooling to replay the whole history into a fresh read model.\n- **Deleting personal data** from an immutable log needs techniques like crypto-shredding.\n- **The team needs to learn it**, ideally with a mature library (Marten, EventStoreDB) rather than a homemade one.\n\nSo apply it per bounded context, where the history *is* the domain: ledgers, billing, insurance claims, workflows. Not to profile settings or lookup tables, where an audit table gives \"who changed what\" at a fraction of the cost."
+        }
+      ],
+      "diagram": {
+        "nodes": [
+          {
+            "id": "user",
+            "label": "User",
+            "x": 0,
+            "y": 1,
+            "kind": "client"
+          },
+          {
+            "id": "cmd",
+            "label": "Command handler",
+            "x": 1,
+            "y": 0
+          },
+          {
+            "id": "agg",
+            "label": "Subscription aggregate",
+            "x": 2,
+            "y": 0
+          },
+          {
+            "id": "events",
+            "label": "Event store",
+            "x": 3,
+            "y": 0,
+            "kind": "store"
+          },
+          {
+            "id": "proj",
+            "label": "Projector",
+            "x": 4,
+            "y": 1
+          },
+          {
+            "id": "read",
+            "label": "Read model",
+            "x": 3,
+            "y": 2,
+            "kind": "store"
+          },
+          {
+            "id": "query",
+            "label": "Query handler",
+            "x": 1,
+            "y": 2
+          }
+        ],
+        "edges": [
+          {
+            "from": "user",
+            "to": "cmd",
+            "label": "ChangePlan"
+          },
+          {
+            "from": "cmd",
+            "to": "agg",
+            "label": "load, decide"
+          },
+          {
+            "from": "events",
+            "to": "agg",
+            "label": "replay"
+          },
+          {
+            "from": "agg",
+            "to": "events",
+            "label": "append"
+          },
+          {
+            "from": "events",
+            "to": "proj",
+            "label": "new events",
+            "dashed": true
+          },
+          {
+            "from": "proj",
+            "to": "read",
+            "label": "update"
+          },
+          {
+            "from": "user",
+            "to": "query",
+            "label": "GET"
+          },
+          {
+            "from": "query",
+            "to": "read",
+            "label": "SELECT"
+          }
+        ],
+        "steps": [
+          {
+            "caption": "The user changes plan, which sends a **command** to the write side.",
+            "highlight": [
+              "user",
+              "cmd",
+              "user>cmd"
+            ]
+          },
+          {
+            "caption": "The handler loads the aggregate by **replaying its events** (SubscriptionStarted, PlanChanged…) to rebuild its current state.",
+            "highlight": [
+              "cmd",
+              "agg",
+              "events",
+              "cmd>agg",
+              "events>agg"
+            ]
+          },
+          {
+            "caption": "The aggregate checks the rules (no downgrade during a dispute, say) and emits a `PlanChanged` event, which is **appended**. Nothing is updated in place.",
+            "highlight": [
+              "agg",
+              "events",
+              "agg>events"
+            ]
+          },
+          {
+            "caption": "A **projector** picks up the new event and updates a read model shaped for the account page.",
+            "highlight": [
+              "events",
+              "proj",
+              "read",
+              "events>proj",
+              "proj>read"
+            ]
+          },
+          {
+            "caption": "Queries go straight to the read model: no aggregates, no replaying, no joins.",
+            "highlight": [
+              "user",
+              "query",
+              "read",
+              "user>query",
+              "query>read"
+            ]
+          },
+          {
+            "caption": "Between appending the event and updating the projection, the read model is behind. A query in that window shows the old plan: **eventual consistency**, which the UI has to allow for.",
+            "highlight": [
+              "read",
+              "query",
+              "query>read",
+              "events>proj"
+            ],
+            "bad": true
+          }
+        ],
+        "after": 3
+      },
+      "checks": [
+        "design-architecture-0021"
+      ],
+      "questions": [
+        "design-architecture-0007",
+        "design-architecture-0008",
+        "design-architecture-0009",
+        "design-architecture-0010",
+        "design-architecture-0011"
+      ]
+    }
+  ]
+}

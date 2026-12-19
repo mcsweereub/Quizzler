@@ -23,6 +23,14 @@ public enum QuestionType
     /// <see cref="Question.Answer"/> (the reference query) on <see cref="Question.Setup"/>.
     /// </summary>
     WriteCode,
+
+    /// <summary>
+    /// Scenario analysis: read <see cref="Question.Passage"/> (a situation, a design, an incident) and answer the
+    /// prompt in writing. Claude grades the answer against <see cref="Question.Rubric"/> (the points a good answer
+    /// makes); without Claude the user grades themselves against it. <see cref="Question.Answer"/> is a model answer.
+    /// Never multiple choice.
+    /// </summary>
+    Scenario,
 }
 
 /// <summary>The language of a write-code exercise.</summary>
@@ -148,11 +156,22 @@ public sealed record Question
     /// <summary>Why the answer is right (and ideally why the tempting wrong answers are wrong).</summary>
     public string Explanation { get; init; } = "";
 
+    /// <summary>scenario only: the paragraph(s) to analyse (markdown).</summary>
+    public string? Passage { get; init; }
+
+    /// <summary>scenario only: the points a good answer makes, each one short. Claude marks each covered or missed.</summary>
+    public IReadOnlyList<string> Rubric { get; init; } = [];
+
     /// <summary>Overrides the default recall grading for this question type.</summary>
     public RecallGrading? Recall { get; init; }
 
     public RecallGrading EffectiveRecall =>
-        Recall ?? (Type == QuestionType.PickTheCode ? RecallGrading.Self : RecallGrading.Exact);
+        Recall ?? (Type is QuestionType.PickTheCode or QuestionType.Scenario ? RecallGrading.Self : RecallGrading.Exact);
 
     public bool IsExercise => Type == QuestionType.WriteCode;
+
+    public bool IsScenario => Type == QuestionType.Scenario;
+
+    /// <summary>Always answered in writing (coding exercises and scenarios): never multiple choice, whatever the stage.</summary>
+    public bool IsWritten => Type is QuestionType.WriteCode or QuestionType.Scenario;
 }

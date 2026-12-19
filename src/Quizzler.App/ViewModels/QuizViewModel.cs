@@ -40,6 +40,13 @@ public sealed record QuizOptions
     /// <summary>Called when the user starts a session from the picker (the app remembers it for next time).</summary>
     public Action<SessionFilter>? FilterChosen { get; init; }
 
+    /// <summary>The last practice choice (shared with the hub), and whether it was shuffled.</summary>
+    public SessionFilter? PracticeFilter { get; init; }
+    public bool PracticeShuffle { get; init; }
+
+    /// <summary>Called when the user starts practising from the picker.</summary>
+    public Action<SessionFilter, bool>? PracticeChosen { get; init; }
+
     public Action? OpenSettings { get; init; }
     public Action? OpenStats { get; init; }
 
@@ -340,12 +347,35 @@ public sealed class QuizViewModel : ObservableObject
     {
         if (Mode is QuizMode.Question or QuizMode.Feedback) return; // finish or close the current session first
         _session?.End();
-        Picker = new SessionPickerViewModel(_service, _options.Filter, filter =>
+        var practice = _session?.Mode == SessionMode.Practice;
+        var last = _practice ?? (_options.PracticeFilter, _options.PracticeShuffle);
+        Picker = new SessionPickerViewModel(_service, practice ? last.Filter ?? SessionFilter.Everything : _options.Filter, choice =>
         {
-            _options.FilterChosen?.Invoke(filter);
-            StartSession(filter);
-        });
+            if (choice.Practice)
+            {
+                _options.PracticeChosen?.Invoke(choice.Filter, choice.Shuffle);
+                StartPractice(choice.Filter, choice.Shuffle);
+            }
+            else
+            {
+                _options.FilterChosen?.Invoke(choice.Filter);
+                StartSession(choice.Filter);
+            }
+        }, practice, practice && last.Shuffle);
         Mode = QuizMode.Picker;
+    }
+
+    private (SessionFilter? Filter, bool Shuffle)? _practice;
+
+    /// <summary>Practice: every question in the filter, as many as wanted (misses come back a few questions later).</summary>
+    private void StartPractice(SessionFilter filter, bool shuffle)
+    {
+        _practice = (filter, shuffle);
+        var plan = _service.PlanPractice(filter, shuffle ? new Random() : null);
+        _session = new StudySession(_service, plan, filter: filter);
+        SessionDescription = plan.IsEmpty ? ""
+            : "Practice · " + (filter.Topics is { Count: > 0 } ? filter.Describe() : "all topics");
+        Advance();
     }
 
     public void StartPickedSession() => Picker?.StartCommand.Execute(null);
@@ -379,7 +409,14 @@ public sealed class QuizViewModel : ObservableObject
     /// <summary>Another batch of new questions, ignoring today's limit (as many times as the user likes).</summary>
     public void LearnMore()
     {
-        if (!IsDone || _moreFilter is not { } filter) return;
+        if (!IsDone) return;
+        if (_session?.Mode == SessionMode.Practice && _practice is { Filter: { } again } p)
+        {
+            _session.End();
+            StartPractice(again, p.Shuffle);
+            return;
+        }
+        if (_moreFilter is not { } filter) return;
         _session?.End();
         StartSession(filter, moreNew: true);
     }
@@ -403,7 +440,10 @@ public sealed class QuizViewModel : ObservableObject
     public void Submit()
     {
         if (Mode != QuizMode.Question || Question is not { IsTyped: true } || string.IsNullOrWhiteSpace(TypedAnswer)) return;
-        ShowResult(_session!.SubmitTyped(TypedAnswer.TrimEnd()), showAnswer: true);
+        var pending = _session!.Current!.Question.IsScenario
+            ? _session.SubmitWritten(TypedAnswer.Trim())
+            : _session.SubmitTyped(TypedAnswer.TrimEnd());
+        ShowResult(pending, showAnswer: true);
     }
 
     /// <summary>Accept the default outcome: right if correct (or "struggled" for an exercise passed after failed runs), wrong if not.</summary>
@@ -846,6 +886,16 @@ public sealed class QuizViewModel : ObservableObject
             return;
         }
 
+        if (q.IsScenario)
+        {
+            // Self-graded here (Claude marks written answers in the Orpheus module): compare with the key points.
+            var points = string.Join("\n", q.Rubric.Select(p => "• " + p));
+            Feedback = new FeedbackView(pending.State, $"A good answer makes these points:\n{points}\n\nA model answer:\n{q.Answer}",
+                AnswerIsCode: false, ShowAnswer: true, q.Explanation, CanOverride: false);
+            Mode = QuizMode.Feedback;
+            return;
+        }
+
         // SQL: the result grid shows the rows, so only a row count needs repeating as text.
         // Plan questions show the query plan instead of the result and row highlights.
         SqlTable? sqlResult = null;
@@ -903,6 +953,25 @@ public sealed class QuizViewModel : ObservableObject
             return;
         }
 
+        if (q.IsScenario)
+        {
+            Question = new QuestionView(
+                PositionText: $"{_session.Position} / {_session.Total}",
+                Progress: (double)(_session.Position - 1) / _session.Total,
+                Topic: TopicCatalog.Name(q.Topic),
+                DifficultyText: $"Difficulty {q.Difficulty}",
+                StageText: "Written analysis",
+                IsNew: item.IsNew,
+                Prompt: $"**Read this:**\n\n{q.Passage}\n\n**{q.Prompt}**",
+                Code: null,
+                CodeSyntax: CodeLanguage.CSharp,
+                IsMultipleChoice: false,
+                IsMultiLineAnswer: true,
+                TypedHint: "Write your analysis in your own words, then compare it with the key points and a model answer. Ctrl+Enter to submit.");
+            Mode = QuizMode.Question;
+            return;
+        }
+
         var isMc = item.Stage == CardStage.MultipleChoice;
         var isSql = q.Type == QuestionType.PredictResult;
         var isRowCount = isSql && q.EffectiveExpect == ResultExpectation.RowCount;
@@ -923,7 +992,7 @@ public sealed class QuizViewModel : ObservableObject
         Question = new QuestionView(
             PositionText: $"{_session.Position} / {_session.Total}",
             Progress: (double)(_session.Position - 1) / _session.Total,
-            Topic: q.Topic,
+            Topic: TopicCatalog.Name(q.Topic),
             DifficultyText: $"Difficulty {q.Difficulty}",
             StageText: isMc ? "Multiple choice" : "Type the answer",
             IsNew: item.IsNew,
@@ -968,7 +1037,7 @@ public sealed class QuizViewModel : ObservableObject
         Question = new QuestionView(
             PositionText: $"{_session!.Position} / {_session.Total}",
             Progress: (double)(_session.Position - 1) / _session.Total,
-            Topic: q.Topic,
+            Topic: TopicCatalog.Name(q.Topic),
             DifficultyText: $"Difficulty {q.Difficulty}",
             StageText: isSql ? "Write the query" : "Write the code",
             IsNew: item.IsNew,
@@ -1003,6 +1072,26 @@ public sealed class QuizViewModel : ObservableObject
 
     private void Finish()
     {
+        if (_session is { Mode: SessionMode.Practice } practice)
+        {
+            _moreFilter = null;
+            LearnMoreText = "Practise again";
+            NextReviewText = practice.Total == 0
+                ? "There are no questions in that choice."
+                : "That's every question in your choice. Go round again, or pick other topics. Right answers to questions that weren't due kept their schedule.";
+            if (practice.Total == 0)
+            {
+                LearnMoreText = "";
+                SummaryText = "Nothing to practise";
+                Mode = QuizMode.Empty;
+                return;
+            }
+            var p = practice.Answered == 0 ? 0 : 100 * practice.CorrectCount / practice.Answered;
+            SummaryText = $"{practice.CorrectCount} of {practice.Answered} correct ({p}%)";
+            Mode = QuizMode.Finished;
+            return;
+        }
+
         var summary = _service.GetDueSummary();
         var now = _service.Now;
         var filtered = _session is { Filter.IsEverything: false };

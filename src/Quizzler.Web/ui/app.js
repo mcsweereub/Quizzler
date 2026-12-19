@@ -11,11 +11,18 @@ const token = readToken();
 const root = document.getElementById('app');
 
 let state = null;          // the last StateDto from the server
-let view = 'study';        // 'study' | 'stats'
+let view = 'today';        // 'today' | 'practice' | 'learn' | 'stats': the tab shown when no session is running
+let lessons = null;        // LessonsDto: the Learn tab's list
+let lesson = null;         // LessonDto: the lesson being read (null = the list)
+let diagramStep = 0;       // which step of the lesson's diagram is shown
+let diagramTimer = 0;      // autoplay
 let stats = null;
 let busy = false;
 let notice = null;         // { kind: 'error' | 'info', text }
-let picker = null;         // { style, kinds: Set, plan }
+// What's chosen on the Today and Practice screens: { style, kinds: Set, topics: Set, plan, open: Set (expanded
+// categories), showOptions } plus, for practice, shuffle. Nothing ticked = everything.
+let todayPick = null;
+let practicePick = null;
 let live = null;           // the Claude reply this page is streaming: { questionId, kind, text, error, controller }
 const demoRuns = new Map(); // "<question id>:<turn>:<block>" -> { running, result, error }
 let pollTimer = 0;         // while a reply started elsewhere (before a reload) is still being written
@@ -66,7 +73,7 @@ async function api(path, body) {
 async function refresh() {
   try {
     state = await api('/api/state');
-    if (state.phase === 'home') await loadPlan();
+    if (state.phase === 'home') await loadPlans();
   } catch (e) {
     notice = { kind: 'error', text: e.message };
   }
@@ -81,7 +88,7 @@ async function act(path, body, onError) {
   render();
   try {
     state = await api(path, body);
-    if (state.phase === 'home') await loadPlan();
+    if (state.phase === 'home') await loadPlans();
   } catch (e) {
     if (onError) onError(e); else notice = { kind: 'error', text: e.message };
     if (e.status === 409) {
@@ -95,13 +102,51 @@ async function act(path, body, onError) {
 
 const qid = () => state?.question?.id;
 
-const start = filter => act('/api/session/start', { filter });
+const filterOf = p => ({ style: p.style, kinds: [...p.kinds], topics: [...p.topics] });
+const startToday = () => act('/api/session/start', { filter: filterOf(todayPick), mode: 'daily' });
+const startPractice = (filter, shuffle) => act('/api/session/start', { filter, mode: 'practice', shuffle: !!shuffle });
 // Past today's new-question limit: one more batch, as often as wanted.
 const learnMore = more => act('/api/session/start', { filter: more.filter, moreNew: true });
 const learnMoreButton = (more, primary) => more
   ? button(`Learn ${more.count} more new${more.label ? ` (${more.label})` : ''}`, () => learnMore(more), { primary, id: 'learn-more' })
   : null;
-const endSession = () => act('/api/session/end', {});
+/** Leaves the session and shows its home screen (or the tab named in `to`). */
+const tabOfMode = mode => mode === 'practice' ? 'practice' : mode === 'lesson' ? 'learn' : 'today';
+const endSession = to => {
+  view = typeof to === 'string' ? to : tabOfMode(state?.session?.mode);
+  return act('/api/session/end', {});
+};
+const sessionMode = () => state && state.phase !== 'home' ? tabOfMode(state.session?.mode) : null;
+const startLesson = (lessonId, part) => act('/api/lessons/start', { lessonId, part });
+
+function submitWritten() {
+  const text = typed?.text ?? '';
+  if (!text.trim()) return;
+  act('/api/answer/written', { questionId: qid(), text });
+}
+
+async function openLesson(id) {
+  if (busy) return;
+  busy = true;
+  stopDiagram();
+  try {
+    lesson = await api(`/api/lessons/${encodeURIComponent(id)}`);
+    diagramStep = 0;
+    notice = null;
+  } catch (e) {
+    notice = { kind: 'error', text: e.message };
+  } finally {
+    busy = false;
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+
+function closeLesson() {
+  stopDiagram();
+  lesson = null;
+  refresh();
+}
 const choose = index => act('/api/answer/choice', { questionId: qid(), index });
 const complete = outcome => act('/api/complete', { questionId: qid(), outcome });
 
@@ -203,11 +248,12 @@ async function runDemo(runKey, language, codeText) {
 /** A reply started before this page loaded (reload mid-answer) is still being written: keep re-reading the state. */
 function pollWhileWriting() {
   clearTimeout(pollTimer);
-  const writing = !live && state?.phase === 'feedback' && state.feedback.explain.turns.some(t => t.running);
+  const writing = !live && state?.phase === 'feedback'
+    && (state.feedback.explain.turns.some(t => t.running) || state.feedback.assessment?.running);
   if (!writing) return;
   pollTimer = setTimeout(async () => {
     try { state = await api('/api/state'); } catch { return; }
-    if (state.phase === 'feedback') renderClaude(); else render();
+    if (state.phase === 'feedback' && !state.question?.scenario) renderClaude(); else render();
     pollWhileWriting();
   }, 1500);
 }
@@ -234,16 +280,45 @@ async function loadTheme() {
   el.dataset.mode = theme.mode;
 }
 
-async function loadPlan() {
-  if (!picker) {
-    const saved = state?.home?.savedFilter ?? { style: 'mixed', kinds: [] };
-    picker = { style: saved.style, kinds: new Set(saved.kinds), plan: null };
+function initPicks() {
+  const home = state?.home;
+  if (!home) return;
+  const fromSaved = s => ({ style: s?.style ?? 'mixed', kinds: new Set(s?.kinds ?? []), topics: new Set(s?.topics ?? []),
+    plan: null, open: new Set(), showOptions: false });
+  todayPick ??= fromSaved(home.savedFilter);
+  practicePick ??= { ...fromSaved(home.savedPractice), shuffle: !!home.practiceShuffle };
+}
+
+/** Counts for the screen being shown: the Today or the Practice choice. */
+async function loadPlans() {
+  initPicks();
+  if (view === 'learn') {
+    try { lessons = await api('/api/lessons'); } catch (e) { notice = { kind: 'error', text: e.message }; }
+    return;
   }
+  if (view === 'stats' || !todayPick) return;
+  const practice = view === 'practice';
+  const pick = practice ? practicePick : todayPick;
   try {
-    picker.plan = await api('/api/plan', { style: picker.style, kinds: [...picker.kinds] });
+    pick.plan = await api('/api/plan', { mode: practice ? 'practice' : 'daily', filter: filterOf(pick) });
   } catch (e) {
     notice = { kind: 'error', text: e.message };
   }
+}
+
+async function changePick(fn) {
+  fn();
+  render();
+  await loadPlans();
+  render();
+}
+
+async function openTab(tab) {
+  notice = null;
+  if (tab === 'stats') return showStats();
+  view = tab;
+  render();
+  await refresh();
 }
 
 async function showStats() {
@@ -316,6 +391,7 @@ function render() {
   const body = !token ? noToken()
     : !state ? h('p', { class: 'loading' }, notice ? '' : 'Loading…')
     : view === 'stats' ? statsView()
+    : state.phase === 'home' && view === 'learn' ? learnView()
     : state.phase === 'home' ? homeView()
     : state.phase === 'finished' ? finishedView()
     : questionView();
@@ -338,19 +414,38 @@ function render() {
 
 function header() {
   const s = state?.session;
-  const inSession = state && state.phase !== 'home';
-  // MyHub's own header already shows the module's name, so this bar is just progress and navigation.
-  const meter = s && h('span', { class: 'meter' }, h('span'));
-  if (meter) meter.firstChild.style.width = `${Math.round(100 * Math.max(0, s.position - 1) / Math.max(1, s.total))}%`;
+  const running = sessionMode();
+  const shown = view === 'stats' ? 'stats' : running ?? view;
+  const tab = (key, label) => h('button', {
+    type: 'button',
+    class: `tab ${shown === key ? 'active' : ''}`,
+    disabled: running && key !== 'stats' && key !== running ? true : null,
+    title: running && key !== 'stats' && key !== running ? 'Finish or end the current session first' : null,
+    onclick: () => openTab(key),
+  }, label);
+
+  let progress = null;
+  if (s && running && view !== 'stats' && state.phase !== 'finished') {
+    if (s.mode === 'lesson') {
+      progress = h('span', { class: 'progress' },
+        h('span', { class: 'mode-chip' }, 'Lesson'), `${s.position} of ${s.total} · ${s.description}`);
+    } else if (s.mode === 'practice') {
+      progress = h('span', { class: 'progress' },
+        h('span', { class: 'mode-chip' }, 'Practice'),
+        `${s.answered} answered · ${s.correct} right · ${s.remaining} to go · ${s.description}`);
+    } else {
+      const meter = h('span', { class: 'meter' }, h('span'));
+      meter.firstChild.style.width = `${Math.round(100 * Math.max(0, s.position - 1) / Math.max(1, s.total))}%`;
+      progress = h('span', { class: 'progress' }, meter, `${s.position} of ${s.total} · ${s.correct}/${s.answered} right · ${s.description}`);
+    }
+  }
+  // MyHub's own header already shows the module's name, so this bar is just navigation and progress.
   return h('div', { class: 'bar' },
-    token && h('div', { class: 'tabs' },
-      h('button', { type: 'button', class: `tab ${view === 'study' ? 'active' : ''}`, onclick: () => { view = 'study'; notice = null; refresh(); } }, 'Study'),
-      h('button', { type: 'button', class: `tab ${view === 'stats' ? 'active' : ''}`, onclick: () => { notice = null; showStats(); } }, 'Stats')),
-    s && view === 'study' && state.phase !== 'finished'
-      ? h('span', { class: 'progress' }, meter, `${s.position} of ${s.total} · ${s.correct}/${s.answered} right · ${s.description}`)
-      : null,
+    token && h('div', { class: 'tabs' }, tab('today', 'Today'), tab('practice', 'Practice'), tab('learn', 'Learn'), tab('stats', 'Stats')),
+    progress,
     h('span', { class: 'spacer' }),
-    inSession && view === 'study' && state.phase !== 'finished' ? button('End session', endSession, { cls: 'ghost' }) : null);
+    running && view !== 'stats' && state.phase !== 'finished'
+      ? button(s?.mode === 'practice' ? 'Stop practising' : s?.mode === 'lesson' ? 'Back to the lesson' : 'End session', () => endSession(), { cls: 'ghost' }) : null);
 }
 
 function noToken() {
@@ -360,7 +455,10 @@ function noToken() {
       'or run quizzler-web yourself and use the link it prints.'));
 }
 
-// ---------- home & picker
+// ---------- home: Today and Practice
+
+const count = (n, l) => h('div', { class: 'count' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function homeView() {
   const home = state.home;
@@ -369,61 +467,395 @@ function homeView() {
       h('h1', null, 'No questions yet'),
       h('p', { class: 'sub' }, 'Install Quizzler with tools/install.ps1 (the question bank is imported on start), or run quizzler import.'));
   }
-  const due = home.dueReviews + home.newAvailable;
+  initPicks();
+  return view === 'practice' ? practiceView(home) : todayView(home);
+}
+
+/** Everyday study: what spaced repetition says is due, plus today's new questions, optionally for some topics. */
+function todayView(home) {
+  const p = todayPick, plan = p.plan;
+  const focused = p.topics.size > 0 || p.kinds.size > 0 || p.style !== 'mixed';
+  const reviews = plan ? plan.reviews : home.dueReviews;
+  const fresh = plan ? plan.new : home.newAvailable;
+  const total = reviews + fresh;
+  const date = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   return [
-    h('div', { class: 'card' },
-      h('h1', null, due > 0 ? 'Ready to study' : 'All caught up'),
-      h('div', { class: 'counts' },
-        h('div', { class: 'count' }, h('div', { class: 'n' }, home.dueReviews), h('div', { class: 'l' }, 'to review')),
-        h('div', { class: 'count' }, h('div', { class: 'n' }, home.newAvailable), h('div', { class: 'l' }, 'new today'))),
+    h('div', { class: 'card hero' },
+      h('div', { class: 'eyebrow' }, date),
+      h('h1', null, total > 0 ? 'Today\'s study' : 'All caught up'),
+      h('p', { class: 'sub' }, total > 0
+        ? 'Reviews that are due, plus a few new questions. A little every day is what makes it stick.'
+        : home.nextReview ? `Nothing is due${focused ? ' in your focus' : ''}. Next review ${home.nextReview}.` : `Nothing is due${focused ? ' in your focus' : ''}.`),
+      h('div', { class: 'counts' }, count(reviews, 'to review'), count(fresh, 'new today')),
       home.message ? h('p', { class: 'sub' }, home.message) : null,
-      due === 0 && home.nextReview ? h('p', { class: 'sub' }, `Next review ${home.nextReview}.`) : null,
-      due === 0 && home.learnMore ? h('p', { class: 'sub' }, 'That\'s today\'s new questions done, but you can keep going.') : null,
       h('div', { class: 'actions' },
-        due > 0 || !home.learnMore ? button(`Study everything due (${due})`, () => start(null), { primary: true, disabled: due === 0, id: 'start-all' }) : null,
-        learnMoreButton(home.learnMore, due === 0))),
-    pickerCard(),
+        total > 0 ? button(`Start today's session (${total})`, startToday, { primary: true, id: 'start-today' }) : null,
+        learnMoreButton(home.learnMore, total === 0),
+        button('Practise anything →', () => openTab('practice'), { cls: 'ghost' })),
+      focused ? h('p', { class: 'hint' }, 'Focused: only the topics and options chosen below.') : null),
+    h('div', { class: 'card' },
+      h('div', { class: 'card-head' },
+        h('h2', null, 'Focus'),
+        h('span', { class: 'sub small' }, 'Optional: limit today\'s session to some topics. Nothing ticked = everything.')),
+      topicPicker(p, plan, 'daily'),
+      optionsBlock(p, plan)),
   ];
 }
 
-function pickerCard() {
-  if (!picker) return null;
-  const plan = picker.plan;
-  const styles = [['mixed', 'As scheduled'], ['mc', 'Multiple choice only'], ['typed', 'Typed only']];
-  const change = async fn => { fn(); render(); await loadPlan(); render(); };
-  return h('div', { class: 'card' },
-    h('h2', null, 'Choose what to study'),
-    h('div', { class: 'choices' }, styles.map(([value, label]) =>
-      h('label', { class: `choice ${picker.style === value ? 'on' : ''}` },
-        h('input', { type: 'radio', name: 'style', checked: picker.style === value, onchange: () => change(() => { picker.style = value; }) }),
-        label))),
-    h('p', { class: 'hint' }, picker.style === 'mixed'
-      ? 'Questions come as they\'re scheduled: multiple choice until you know them, then typed. Coding exercises only come here.'
-      : picker.style === 'mc' ? 'Only questions at the multiple-choice stage, including new ones.'
-      : 'Only questions you already know, to type from memory. No new ones.'),
-    h('div', { class: 'kinds' }, (plan?.kinds ?? []).map(k =>
-      h('label', { class: `choice ${picker.kinds.has(k.key) ? 'on' : ''}` },
-        h('input', { type: 'checkbox', checked: picker.kinds.has(k.key), onchange: e => change(() => { e.target.checked ? picker.kinds.add(k.key) : picker.kinds.delete(k.key); }) }),
-        k.label, h('span', { class: 'c' }, `(${k.count})`)))),
-    h('p', { class: 'hint' }, picker.kinds.size === 0 ? 'No types ticked = every type.' : ''),
-    h('div', { class: 'actions' },
-      button(plan ? `Start (${plan.total})` : 'Start', () => start({ style: picker.style, kinds: [...picker.kinds] }), { primary: true, disabled: !plan || plan.total === 0 }),
-      plan ? h('span', { class: 'sub small' }, `${plan.reviews} to review · ${plan.new} new`) : null));
+/** Study as much as you like: every question in the chosen categories and topics, no daily limit. */
+function practiceView(home) {
+  const p = practicePick, plan = p.plan;
+  const total = plan?.total ?? 0;
+  return [
+    h('div', { class: 'card hero practice' },
+      h('div', { class: 'eyebrow' }, 'Practice'),
+      h('h1', null, 'Study as much as you like'),
+      h('p', { class: 'sub' }, 'Pick whole categories or single topics and keep going for as long as you want: there\'s no daily limit. ' +
+        'Questions you miss come back a few questions later. Answering one before it\'s due never pushes its next review further out, ' +
+        'and new questions you get through are learned for real.'),
+      home.message ? h('p', { class: 'notice info' }, home.message) : null),
+    h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h2', null, 'Topics'), h('span', { class: 'sub small' }, 'Nothing ticked = every topic.')),
+      topicPicker(p, plan, 'practice'),
+      h('div', { class: 'opt-row' },
+        h('span', { class: 'opt-label' }, 'Order'),
+        seg([['smart', 'Due, then new, then learned'], ['shuffle', 'Shuffled']], p.shuffle ? 'shuffle' : 'smart',
+          v => { p.shuffle = v === 'shuffle'; render(); })),
+      optionsBlock(p, plan)),
+    h('div', { class: 'startbar' },
+      h('div', { class: 'startbar-text' },
+        h('strong', null, plan ? plural(total, 'question') : '…'),
+        plan ? h('span', { class: 'sub small' }, `${plan.reviews} due · ${plan.new} new · ${plan.learned} learned`) : null),
+      button('Start practising', () => startPractice(filterOf(p), p.shuffle), { primary: true, disabled: !plan || total === 0, id: 'start-practice' })),
+  ];
+}
+
+/** Categories (tick one to take all its topics) that open up into their topics. */
+function topicPicker(p, plan, mode) {
+  if (!plan) return h('p', { class: 'sub small' }, 'Loading topics…');
+  const all = plan.categories.flatMap(c => c.topics.map(t => t.topic));
+  return h('div', { class: 'topics-pick' },
+    h('div', { class: 'pick-tools' },
+      h('span', { class: 'sub small' }, p.topics.size === 0 ? `All ${all.length} topics` : `${p.topics.size} of ${all.length} topics`),
+      h('span', { class: 'spacer' }),
+      button(p.open.size ? 'Collapse all' : 'Show all topics', () => {
+        if (p.open.size) p.open.clear(); else plan.categories.forEach(c => p.open.add(c.key));
+        render();
+      }, { cls: 'small ghost' }),
+      button('Clear', () => changePick(() => p.topics.clear()), { cls: 'small ghost', disabled: p.topics.size === 0 })),
+    plan.categories.map(c => categoryRow(p, c, mode)));
+}
+
+function categoryRow(p, c, mode) {
+  const keys = c.topics.map(t => t.topic);
+  const picked = keys.filter(k => p.topics.has(k)).length;
+  const sum = f => c.topics.reduce((n, t) => n + f(t), 0);
+  const open = p.open.has(c.key);
+  const box = h('input', {
+    type: 'checkbox', checked: picked > 0 && picked === keys.length, 'aria-label': `All of ${c.name}`,
+    onchange: e => changePick(() => keys.forEach(k => e.target.checked ? p.topics.add(k) : p.topics.delete(k))),
+  });
+  box.indeterminate = picked > 0 && picked < keys.length;
+  return h('div', { class: `cat ${picked ? 'on' : ''}` },
+    h('div', { class: 'cat-row' },
+      h('label', { class: 'cat-main' }, box, h('span', { class: 'cat-name' }, c.name)),
+      h('span', { class: 'cat-counts' }, countsText(mode, sum(t => t.total), sum(t => t.due), sum(t => t.unseen))),
+      h('button', {
+        type: 'button', class: 'cat-toggle', 'aria-expanded': String(open),
+        onclick: () => { if (open) p.open.delete(c.key); else p.open.add(c.key); render(); },
+      }, `${plural(c.topics.length, 'topic')} ${open ? '▴' : '▾'}`)),
+    open ? h('div', { class: 'topic-grid' }, c.topics.map(t =>
+      h('label', { class: `topic ${p.topics.has(t.topic) ? 'on' : ''}` },
+        h('input', { type: 'checkbox', checked: p.topics.has(t.topic),
+          onchange: e => changePick(() => { if (e.target.checked) p.topics.add(t.topic); else p.topics.delete(t.topic); }) }),
+        h('span', { class: 'topic-name' }, t.name),
+        h('span', { class: 'topic-counts' }, countsText(mode, t.total, t.due, t.unseen))))) : null);
+}
+
+function countsText(mode, total, due, unseen) {
+  if (mode === 'practice') return plural(total, 'question') + (unseen ? ` · ${unseen} new` : '') + (due ? ` · ${due} due` : '');
+  if (!due && !unseen) return 'nothing due';
+  return [due ? `${due} due` : null, unseen ? `${unseen} unseen` : null].filter(Boolean).join(' · ');
+}
+
+/** Answer style and question types, folded away unless changed. */
+function optionsBlock(p, plan) {
+  const styles = [['mixed', 'As scheduled'], ['mc', 'Multiple choice'], ['typed', 'Typed']];
+  const set = (p.style !== 'mixed' ? 1 : 0) + (p.kinds.size ? 1 : 0);
+  const block = h('details', { class: 'more-options', open: p.showOptions || set > 0 ? true : null },
+    h('summary', null, 'Answer style & question types', set ? h('span', { class: 'pill' }, `${set} changed`) : null),
+    h('div', { class: 'opt-row' },
+      h('span', { class: 'opt-label' }, 'Answer style'),
+      seg(styles, p.style, v => changePick(() => { p.style = v; }))),
+    h('p', { class: 'hint' }, p.style === 'mixed'
+      ? 'As scheduled: multiple choice until you know a question, then typed from memory. Coding exercises only come with this style.'
+      : p.style === 'mc' ? 'Only questions at the multiple-choice stage, including new ones.'
+      : 'Only questions you already know, typed from memory. No new ones.'),
+    h('div', { class: 'opt-row' },
+      h('span', { class: 'opt-label' }, 'Question types'),
+      h('div', { class: 'chips' }, (plan?.kinds ?? []).map(k =>
+        chip(k.label, k.count, p.kinds.has(k.key), on => changePick(() => { if (on) p.kinds.add(k.key); else p.kinds.delete(k.key); }))))),
+    h('p', { class: 'hint' }, p.kinds.size === 0 ? 'None picked = every type.' : ''));
+  block.addEventListener('toggle', () => { p.showOptions = block.open; });
+  return block;
+}
+
+function seg(options, value, onpick) {
+  return h('div', { class: 'seg', role: 'radiogroup' }, options.map(([v, label]) =>
+    h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === value), class: v === value ? 'on' : null,
+      disabled: busy || null, onclick: () => { if (v !== value) onpick(v); } }, label)));
+}
+
+function chip(label, n, on, ontoggle) {
+  return h('button', { type: 'button', class: `chip ${on ? 'on' : ''}`, 'aria-pressed': String(on), disabled: busy || null,
+    onclick: () => ontoggle(!on) }, label, n != null ? h('span', { class: 'c' }, n) : null);
 }
 
 function finishedView() {
   const f = state.finished;
   const pct = f.answered ? Math.round(100 * f.correct / f.answered) : 0;
+  if (f.mode === 'lesson') {
+    return [
+      lastCompleted(),
+      h('div', { class: 'card hero practice' },
+        h('div', { class: 'eyebrow' }, 'Lesson'),
+        h('h1', null, f.lesson.title),
+        f.answered ? h('div', { class: 'counts' }, count(f.answered, 'answered'), count(`${pct}%`, 'right')) : null,
+        h('p', { class: 'sub' }, 'Everything you answered is now in your reviews, and the lesson\'s quiz questions come first among your new ones, ' +
+          'so it gets reinforced over the next few days.'),
+        h('div', { class: 'actions' },
+          button('Back to the lesson', () => endSession('learn'), { primary: true, id: 'done' }),
+          button('All lessons', () => { lesson = null; endSession('learn'); }),
+          button('Stats', showStats))),
+    ];
+  }
+  const practice = f.mode === 'practice';
   return [
     lastCompleted(),
-    h('div', { class: 'card' },
-      h('h1', null, 'Session done'),
-      f.answered ? h('p', null, `Answered ${f.answered}, right ${f.correct} (${pct}%).`) : null,
-      f.nextReview ? h('p', { class: 'sub' }, `Next review ${f.nextReview}.`) : null,
+    h('div', { class: `card hero ${practice ? 'practice' : ''}` },
+      h('div', { class: 'eyebrow' }, practice ? 'Practice' : 'Today'),
+      h('h1', null, practice ? 'You\'ve been through all of them' : 'Session done'),
+      f.answered ? h('div', { class: 'counts' }, count(f.answered, 'answered'), count(`${pct}%`, 'right')) : null,
+      !practice && f.nextReview ? h('p', { class: 'sub' }, `Next review ${f.nextReview}.`) : null,
+      practice ? h('p', { class: 'sub' }, 'Go round again (questions you just got right keep their schedule), or pick other topics.') : null,
       h('div', { class: 'actions' },
-        button('Done', endSession, { primary: true, id: 'done' }),
-        learnMoreButton(f.learnMore, false),
-        button('Stats', showStats)))];
+        practice
+          ? button('Go again', () => startPractice(f.again, f.shuffle), { primary: true, id: 'done' })
+          : button('Done', () => endSession(), { primary: true, id: 'done' }),
+        practice ? button('Pick other topics', () => endSession('practice')) : learnMoreButton(f.learnMore, false),
+        practice ? null : button('Practise more →', () => endSession('practice')),
+        button('Stats', showStats))),
+  ];
+}
+
+// ---------- Learn: lessons
+
+function learnView() {
+  if (lesson) return lessonView(lesson);
+  if (!lessons) return h('p', { class: 'loading' }, 'Loading lessons…');
+  const intro = h('div', { class: 'card hero practice' },
+    h('div', { class: 'eyebrow' }, 'Learn'),
+    h('h1', null, 'Understand it first, then remember it'),
+    h('p', { class: 'sub' }, 'Each lesson is a proper read on one idea, with a step-by-step diagram of it working. ' +
+      'At the end you analyse a scenario in writing and Claude marks it. The lesson\'s quiz questions then come first ' +
+      'among your new questions, so the detail is reinforced over the following days with the context already in place.'));
+  if (!lessons.categories.length) return [intro, h('div', { class: 'card' }, h('p', { class: 'sub' }, 'No lessons yet.'))];
+  return [intro, lessons.categories.map(c => h('div', { class: 'card' },
+    h('h2', null, c.name),
+    c.topics.map(t => [
+      h('div', { class: 'label' }, t.name),
+      h('div', { class: 'lesson-grid' }, t.lessons.map(lessonCard)),
+    ])))];
+}
+
+function lessonCard(l) {
+  const status = l.read ? (l.checksDone >= l.checks ? 'Done' : 'Read') : l.opened ? 'Started' : 'New';
+  return h('button', { type: 'button', class: `lesson-card ${l.read ? 'read' : ''}`, disabled: busy || null, onclick: () => openLesson(l.id) },
+    h('div', { class: 'lesson-card-head' },
+      h('span', { class: `pill status-${status.toLowerCase()}` }, status),
+      h('span', { class: 'sub small' }, `${l.minutes} min read`)),
+    h('div', { class: 'lesson-title' }, l.title),
+    h('div', { class: 'sub small' }, l.summary),
+    h('div', { class: 'lesson-progress sub small' },
+      `Written check ${l.checksDone}/${l.checks} · quiz questions seen ${l.questionsSeen}/${l.questions}`));
+}
+
+function lessonView(l) {
+  const after = Math.min(l.diagram?.after ?? 1, l.sections.length);
+  const body = [];
+  l.sections.forEach((s, i) => {
+    body.push(h('section', { class: 'lesson-section' }, h('h2', null, s.heading), richText(s.text)));
+    if (l.diagram && i + 1 === after) body.push(diagramView(l.diagram));
+  });
+  const checks = l.checks.length;
+  return [
+    h('div', { class: 'lesson-back' }, button('← All lessons', closeLesson, { cls: 'ghost small' })),
+    h('article', { class: 'card lesson' },
+      h('div', { class: 'eyebrow' }, `${l.topicName} · ${l.minutes} min read`),
+      h('h1', null, l.title),
+      h('p', { class: 'sub lesson-summary' }, l.summary),
+      body),
+    h('div', { class: 'card hero practice' },
+      h('div', { class: 'eyebrow' }, 'Check your understanding'),
+      h('h2', null, checks === 1 ? 'One written question' : `${checks} written questions`),
+      h('ul', { class: 'check-list' }, l.checks.map(c => h('li', null, h('span', { html: md(c.prompt) }), c.answered ? h('span', { class: 'pill' }, 'answered') : null))),
+      h('p', { class: 'sub small' }, l.claudeMarks
+        ? 'Claude marks your answers against the key points; you confirm each result.'
+        : 'Claude isn\'t set up, so you\'ll compare your answers with a model answer and mark them yourself.'),
+      h('div', { class: 'actions' },
+        button('Answer the written questions', () => startLesson(l.id, 'check'), { primary: true, id: 'start-lesson' }),
+        l.questions ? button(`Quiz me on its ${l.questions} questions now`, () => startLesson(l.id, 'quiz')) : null),
+      h('p', { class: 'hint' }, l.read
+        ? `Read. Its quiz questions come first among your new ones (${l.questionsSeen} of ${l.questions} seen so far).`
+        : 'Starting the written questions marks the lesson as read, and its quiz questions then come first among your new ones.')),
+  ];
+}
+
+/** Markdown with paragraphs and "- " bullet lists (and ``` fences, which may contain blank lines). */
+function richText(text) {
+  const out = [];
+  (text ?? '').split(/(```[a-zA-Z]*\n[\s\S]*?```)/).forEach(part => {
+    if (part.startsWith('```')) { out.push(h('div', { html: md(part) })); return; }
+    for (const para of part.split(/\n\s*\n/)) {
+      const lines = para.trim().split('\n');
+      if (!lines[0]) continue;
+      // Runs of plain lines become a paragraph; runs of "- " or "1. " lines become a list.
+      const kind = x => /^\s*[-*] /.test(x) ? 'ul' : /^\s*\d+\. /.test(x) ? 'ol' : 'p';
+      let run = [], runKind = null;
+      const flush = () => {
+        if (!run.length) return;
+        out.push(runKind === 'p'
+          ? h('p', { html: md(run.join('\n')) })
+          : h(runKind, { class: 'prose-list' }, run.map(x => h('li', { html: md(x.replace(/^\s*([-*]|\d+\.) /, '')) }))));
+        run = [];
+      };
+      for (const line of lines) {
+        if (kind(line) !== runKind) { flush(); runKind = kind(line); }
+        run.push(line);
+      }
+      flush();
+    }
+  });
+  return h('div', { class: 'rich' }, out);
+}
+
+// ---------- the lesson's diagram: boxes and arrows, one step at a time
+
+const SVG = 'http://www.w3.org/2000/svg';
+function s(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== undefined && v !== null && v !== false) el.setAttribute(k, v);
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+const CELL_W = 225, CELL_H = 128, BOX_W = 140, BOX_H = 52;
+
+function stepDiagram(by) {
+  const steps = lesson?.diagram?.steps.length ?? 0;
+  if (!steps) return;
+  diagramStep = Math.max(0, Math.min(steps - 1, diagramStep + by));
+  render();
+}
+
+function stopDiagram() {
+  clearInterval(diagramTimer);
+  diagramTimer = 0;
+}
+
+function playDiagram() {
+  if (diagramTimer) { stopDiagram(); render(); return; }
+  const steps = lesson.diagram.steps.length;
+  if (diagramStep >= steps - 1) diagramStep = 0;
+  diagramTimer = setInterval(() => {
+    if (!lesson?.diagram || diagramStep >= lesson.diagram.steps.length - 1) { stopDiagram(); render(); return; }
+    diagramStep++;
+    render();
+  }, 3200);
+  render();
+}
+
+function diagramView(d) {
+  const step = d.steps[Math.min(diagramStep, d.steps.length - 1)];
+  const lit = new Set(step.highlight);
+  const nodes = new Map(d.nodes.map(n => [n.id, n]));
+  const xs = d.nodes.map(n => n.x), ys = d.nodes.map(n => n.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const cx = n => (n.x - minX) * CELL_W + CELL_W / 2;
+  const cy = n => (n.y - minY) * CELL_H + CELL_H / 2;
+  const width = (maxX - minX + 1) * CELL_W, height = (maxY - minY + 1) * CELL_H;
+  const state = id => lit.size === 0 ? '' : lit.has(id) ? (step.bad ? 'on bad' : 'on') : 'dim';
+
+  // An edge runs between the boxes' borders, not their centres.
+  const clip = (n, dx, dy, half) => {
+    const t = Math.min(dx ? (BOX_W / 2 + half) / Math.abs(dx) : Infinity, dy ? (BOX_H / 2 + half) / Math.abs(dy) : Infinity);
+    return [cx(n) + dx * t, cy(n) + dy * t];
+  };
+  const edges = d.edges.map(e => {
+    const a = nodes.get(e.from), b = nodes.get(e.to);
+    const dx = cx(b) - cx(a), dy = cy(b) - cy(a);
+    const len = Math.hypot(dx, dy) || 1;
+    // Two edges between the same pair (there and back) sit side by side.
+    const back = d.edges.some(o => o.from === e.to && o.to === e.from);
+    const off = back ? 8 : 0, ox = -dy / len * off, oy = dx / len * off;
+    const [x1, y1] = clip(a, dx, dy, 4), [x2, y2] = clip(b, -dx, -dy, 4);
+    const k = `${e.from}>${e.to}`;
+    // A pair's labels sit on either side of the pair, not on top of each other.
+    const lx = back ? ox * 2.6 : 0, ly = back ? oy * 2.6 : 0;
+    const mx = (x1 + x2) / 2 + lx, my = (y1 + y2) / 2 + ly;
+    const st = state(k);
+    const marker = st.includes('bad') ? 'arrow-bad' : st.includes('on') ? 'arrow-on' : 'arrow';
+    return s('g', { class: `edge ${e.dashed ? 'dashed' : ''} ${st}` },
+      s('line', { x1: x1 + ox, y1: y1 + oy, x2: x2 + ox, y2: y2 + oy, 'marker-end': `url(#${marker})` }),
+      e.label ? s('g', { class: 'edge-label' },
+        s('rect', { x: mx - e.label.length * 3.3 - 6, y: my - 9, width: e.label.length * 6.6 + 12, height: 18, rx: 4 }),
+        s('text', { x: mx, y: my + 4, 'text-anchor': 'middle' }, e.label)) : null);
+  });
+
+  const boxes = d.nodes.map(n => {
+    const x = cx(n) - BOX_W / 2, y = cy(n) - BOX_H / 2;
+    const kind = n.kind || 'service';
+    const shape = kind === 'store'
+      ? [s('rect', { x, y: y + 6, width: BOX_W, height: BOX_H - 6, rx: 6 }), s('ellipse', { cx: cx(n), cy: y + 7, rx: BOX_W / 2, ry: 7 })]
+      : kind === 'queue'
+        ? [s('rect', { x, y, width: BOX_W, height: BOX_H, rx: 6 }),
+          [0.62, 0.74, 0.86].map(f => s('line', { class: 'slot', x1: x + BOX_W * f, y1: y + 8, x2: x + BOX_W * f, y2: y + BOX_H - 8 }))]
+        : s('rect', { x, y, width: BOX_W, height: BOX_H, rx: kind === 'client' ? BOX_H / 2 : 8 });
+    const words = wrapLabel(n.label, kind === 'queue' ? 12 : 18);
+    return s('g', { class: `node kind-${kind} ${state(n.id)}` }, shape,
+      words.map((w, i) => s('text', { x: kind === 'queue' ? x + BOX_W * 0.31 : cx(n), y: cy(n) + 5 + (i - (words.length - 1) / 2) * 15, 'text-anchor': 'middle' }, w)));
+  });
+
+  const svg = s('svg', { class: 'diagram-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': step.caption },
+    s('defs', null, ['arrow', 'arrow-on', 'arrow-bad'].map(m =>
+      s('marker', { id: m, class: m, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' },
+        s('path', { d: 'M0,0 L10,5 L0,10 z' })))),
+    edges, boxes);
+  svg.style.maxWidth = `${width}px`;
+
+  const n = d.steps.length;
+  return h('figure', { class: 'diagram' },
+    svg,
+    h('figcaption', { class: `diagram-caption ${step.bad ? 'bad' : ''}`, 'aria-live': 'polite' },
+      h('span', { class: 'step-num' }, `${Math.min(diagramStep, n - 1) + 1}/${n}`), h('span', { html: md(step.caption) })),
+    h('div', { class: 'diagram-controls' },
+      button('◀ Back', () => { stopDiagram(); stepDiagram(-1); }, { cls: 'small', disabled: diagramStep === 0 }),
+      button(diagramTimer ? '❚❚ Pause' : '▶ Play', playDiagram, { cls: 'small' }),
+      button('Next ▶', () => { stopDiagram(); stepDiagram(1); }, { cls: 'small', disabled: diagramStep >= n - 1 }),
+      h('div', { class: 'step-dots' }, d.steps.map((_, i) =>
+        h('button', { type: 'button', class: `dot ${i === diagramStep ? 'on' : ''}`, 'aria-label': `Step ${i + 1}`,
+          onclick: () => { stopDiagram(); diagramStep = i; render(); } }))),
+      h('span', { class: 'sub small' }, '← → to step')));
+}
+
+function wrapLabel(text, max) {
+  const lines = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line && (line + ' ' + word).length > max) { lines.push(line); line = word; } else line = line ? line + ' ' + word : word;
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 3);
 }
 
 // ---------- question & feedback
@@ -431,9 +863,10 @@ function finishedView() {
 function lastCompleted() {
   const c = state.lastCompleted;
   if (!c) return null;
-  return h('div', { class: 'toast' },
-    h('span', { class: c.correct ? 'ok' : 'no' }, c.correct ? '✔ ' : '✘ '),
-    `Last question: next time ${c.nextMode}, ${c.nextReview}.`);
+  const text = c.requeued ? 'Last question: missed, so it comes back in a few questions.'
+    : c.early ? `Last question: right. It wasn't due yet, so its schedule stays as it was (next review ${c.nextReview}).`
+    : `Last question: next time ${c.nextMode}, ${c.nextReview}.`;
+  return h('div', { class: 'toast' }, h('span', { class: c.correct ? 'ok' : 'no' }, c.correct ? '✔ ' : '✘ '), text);
 }
 
 function questionView() {
@@ -444,9 +877,10 @@ function questionView() {
 
   const card = h('div', { class: 'card' },
     h('div', { class: 'meta' },
-      h('span', { class: 'pill' }, q.kindLabel), h('span', { class: 'pill' }, q.topic),
+      h('span', { class: 'pill' }, q.kindLabel), h('span', { class: 'pill', title: q.topic }, q.topicName),
       h('span', { class: 'pill' }, `difficulty ${q.difficulty}`),
       q.isNew ? h('span', { class: 'badge' }, 'NEW') : null),
+    q.scenario ? h('div', { class: 'passage' }, h('div', { class: 'label' }, 'Read this'), richText(q.scenario.passage)) : null,
     mdBlock(q.prompt, 'prompt'),
     q.tablesError ? h('div', { class: 'notice error' }, q.tablesError) : null,
     // After a SQL answer the tables are shown again with the rows that matter, so don't show them twice.
@@ -454,6 +888,7 @@ function questionView() {
     q.code ? code(q.code) : null,
     q.mode === 'choice' ? choiceBlock(q, f)
       : q.mode === 'typed' ? typedBlock(q, f)
+      : q.mode === 'written' ? writtenBlock(q, f)
       : exerciseBlock(q, f));
 
   return [lastCompleted(), card, f ? feedbackCard(q, f) : null];
@@ -498,6 +933,67 @@ function typedBlock(q, f) {
     h('div', { class: 'actions' },
       button(t.multiLine ? 'Check (Ctrl+Enter)' : 'Check (Enter)', submitTyped, { primary: true }),
       h('span', { class: 'sub small' }, 'Type it from memory: no options this time.'))];
+}
+
+function writtenBlock(q, f) {
+  if (f) return [h('div', { class: 'label' }, 'Your answer'), h('div', { class: 'written-answer' }, f.response)];
+  const field = h('textarea', { id: 'typed', rows: 9, class: 'written', value: typed.text,
+    placeholder: 'Write your analysis in your own words. A few clear sentences is enough.' });
+  const words = h('span', { class: 'sub small' });
+  const countWords = () => { const n = typed.text.trim() ? typed.text.trim().split(/\s+/).length : 0; words.textContent = `${n} word${n === 1 ? '' : 's'}`; };
+  field.addEventListener('input', () => { typed.text = field.value; countWords(); });
+  field.addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); submitWritten(); } });
+  countWords();
+  return [
+    h('div', { class: 'hint' }, q.scenario.claudeMarks
+      ? `Claude marks it against the ${q.scenario.points} key points a good answer makes, then you confirm the result.`
+      : `Then compare it with a model answer and the ${q.scenario.points} key points, and mark it yourself.`),
+    field,
+    h('div', { class: 'actions' },
+      button(q.scenario.claudeMarks ? 'Submit for marking (Ctrl+Enter)' : 'Compare (Ctrl+Enter)', submitWritten, { primary: true }),
+      words)];
+}
+
+/** Feedback on a written answer: Claude's marking (or the key points to mark against), the model answer, the outcome. */
+function writtenFeedback(q, f) {
+  const a = f.assessment;
+  const verdictText = { right: '✔ Right', partly: '◐ Partly right', wrong: '✘ Not quite' };
+  const verdictCls = { right: 'correct', partly: 'partly', wrong: 'incorrect' };
+  let head;
+  if (a?.running) head = h('div', { class: 'verdict self-grade' }, 'Claude is marking your answer', h('span', { class: 'dots' }, h('i'), h('i'), h('i')));
+  else if (a?.verdict) head = h('div', { class: `verdict ${verdictCls[a.verdict]}` }, verdictText[a.verdict], a.via ? h('span', { class: 'via sub small' }, `marked by ${a.via}`) : null);
+  else head = h('div', { class: 'verdict self-grade' }, a?.error ? 'Couldn\'t get Claude\'s marking' : 'Mark it yourself');
+
+  const points = h('ul', { class: 'rubric' }, (f.rubric ?? []).map((p, i) => {
+    const covered = a?.covered?.[i];
+    const cls = a?.verdict ? (covered ? 'hit' : 'miss') : '';
+    return h('li', { class: cls }, h('span', { class: 'mark' }, a?.verdict ? (covered ? '✔' : '✘') : '•'), h('span', { html: md(p) }));
+  }));
+
+  const suggested = a?.verdict;
+  const pick = (outcome, k, label) => button(key(k, label), () => complete(outcome),
+    { primary: suggested === outcome, id: suggested === outcome || (!suggested && outcome === 'right') ? 'first-action' : undefined });
+
+  return h('div', { class: 'card' },
+    head,
+    a?.verdict && a.feedback ? h('div', { class: 'assessment', html: md(a.feedback) }) : null,
+    a?.error ? h('div', { class: 'notice error' }, a.error, ' ', button('Ask again', () => act('/api/assess/retry', { questionId: q.id }), { cls: 'small' })) : null,
+    h('div', { class: 'label' }, a?.verdict ? 'Key points' : 'A good answer makes these points'),
+    points,
+    h('details', { class: 'model', open: !a || !!a.error ? true : null }, h('summary', null, 'A model answer'), richText(f.answer)),
+    mdBlock(f.explanation, 'explanation'),
+    q.lesson ? lessonHint(q.lesson) : null,
+    claudeCard(q, f),
+    h('div', { class: 'actions' },
+      h('span', { class: 'sub small' }, a?.running ? 'You can mark it now, or wait for Claude:' : suggested ? 'Agree with the marking, or change it:' : 'How did you do?'),
+      pick('right', '1', 'Right'), pick('partly', '2', 'Partly'), pick('wrong', '3', 'Wrong'),
+      f.flagged ? h('span', { class: 'sub small' }, 'Flagged, thanks.') : button(key('F', 'Flag'), () => { flagging = true; render(); })),
+    flagging ? flagBox() : null);
+}
+
+function lessonHint(ref) {
+  return h('p', { class: 'lesson-hint sub small' }, '📖 This is covered in the lesson ', h('strong', null, ref.title),
+    ref.read ? '.' : ': you haven\'t read it yet. Find it under Learn.');
 }
 
 function exerciseBlock(q, f) {
@@ -582,6 +1078,7 @@ function wireEditor(area) {
 }
 
 function feedbackCard(q, f) {
+  if (q.mode === 'written') return writtenFeedback(q, f);
   const verdict = f.state === 'correct'
     ? (q.mode === 'exercise' ? (f.passedAfterRetries ? `✔ All tests pass, after ${f.failedRuns} failed run${f.failedRuns === 1 ? '' : 's'}` : '✔ All tests pass, first time') : '✔ Correct')
     : f.state === 'incorrect' ? (q.mode === 'exercise' ? 'A reference solution' : '✘ Incorrect')
@@ -625,6 +1122,7 @@ function feedbackCard(q, f) {
     answer,
     sqlBlock,
     mdBlock(f.explanation, 'explanation'),
+    q.lesson && f.state !== 'correct' ? lessonHint(q.lesson) : null,
     claudeCard(q, f),
     h('div', { class: 'actions' }, acts),
     flagging ? flagBox() : null,
@@ -923,7 +1421,7 @@ function bars(days, value, labelValues) {
 // ------------------------------------------------------------------ focus & keys
 
 function afterRender() {
-  if (!state || view !== 'study') return;
+  if (!state || view === 'stats') return;
   const id = `${state.phase}:${state.question?.id ?? ''}`;
   const area = document.getElementById('editor');
   if (area && editor) area.scrollTop = editor.scroll;
@@ -931,16 +1429,33 @@ function afterRender() {
   if (focusedFor === id || busy) return;
   focusedFor = id;
   const target = document.getElementById('typed') || (area && !area.readOnly ? area : null)
-    || document.getElementById('first-action') || document.getElementById('start-all') || document.getElementById('done');
+    || document.getElementById('first-action') || document.getElementById('start-today') || document.getElementById('start-practice') || document.getElementById('learn-more') || document.getElementById('done');
   target?.focus({ preventScroll: true });
 }
 
 document.addEventListener('keydown', e => {
-  if (!state || view !== 'study' || busy || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!state || view === 'stats' || busy || e.ctrlKey || e.altKey || e.metaKey) return;
   const target = e.target;
   if (target.matches('input, textarea')) return;
   if (e.key === 'Enter' && target.matches('button')) return; // the button handles it
   const k = e.key.toLowerCase();
+
+  if (state.phase === 'home' && view === 'learn' && lesson?.diagram) {
+    if (e.key === 'ArrowRight') { e.preventDefault(); stopDiagram(); stepDiagram(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); stopDiagram(); stepDiagram(-1); }
+    return;
+  }
+  if (state.phase === 'feedback' && state.question.mode === 'written') {
+    const run = fn => { e.preventDefault(); fn(); };
+    const verdict = state.feedback.assessment?.verdict;
+    if (e.key === '1') run(() => complete('right'));
+    else if (e.key === '2') run(() => complete('partly'));
+    else if (e.key === '3') run(() => complete('wrong'));
+    else if (e.key === 'Enter' && verdict) run(() => complete('next'));
+    else if (k === 'f' && !state.feedback.flagged) run(() => { flagging = true; render(); });
+    else if (k === 'x' && (state.feedback.explain.turns.length || (state.feedback.explain.canAsk && !live))) run(toggleClaude);
+    return;
+  }
 
   if (state.phase === 'question' && state.question.mode === 'choice' && /^[1-9]$/.test(e.key)) {
     const index = Number(e.key) - 1;
@@ -969,7 +1484,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !token) return;
   loadTheme(); // the theme may have changed in MyHub's settings meanwhile
-  if (view === 'study' && (!state || state.phase === 'home')) refresh();
+  if (view !== 'stats' && !lesson && (!state || state.phase === 'home')) refresh();
 });
 
 if (token) { loadTheme(); refresh(); } else render();

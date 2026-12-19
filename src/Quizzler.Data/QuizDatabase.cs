@@ -133,6 +133,96 @@ public sealed class QuizDatabase : IQuizStore
         return new ImportReport(added, updated, retired, restored, unchanged);
     }
 
+    // ---------------------------------------------------------------- lessons
+
+    /// <summary>Imports lessons like questions: changed ones are updated, missing ones retired. Returns how many were added or changed.</summary>
+    public int ImportLessons(IEnumerable<LoadedLesson> lessons, DateTimeOffset now)
+    {
+        using var connection = Connect();
+        using var tx = connection.BeginTransaction();
+        var existing = new Dictionary<string, (string Hash, bool Retired)>();
+        using (var cmd = Command(connection, tx, "SELECT id, content_hash, retired FROM lessons"))
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read()) existing[reader.GetString(0)] = (reader.GetString(1), reader.GetBoolean(2));
+        }
+
+        var changed = 0;
+        var seen = new HashSet<string>();
+        var nowMs = now.ToUnixTimeMilliseconds();
+        foreach (var (lesson, _) in lessons)
+        {
+            seen.Add(lesson.Id);
+            var json = JsonSerializer.Serialize(lesson, StorageJson);
+            var hash = Hash(json);
+            if (existing.TryGetValue(lesson.Id, out var row) && row.Hash == hash && !row.Retired) continue;
+            Execute(connection, tx,
+                """
+                INSERT INTO lessons (id, topic, json, content_hash, retired, updated_at) VALUES ($id, $topic, $json, $hash, 0, $now)
+                ON CONFLICT(id) DO UPDATE SET topic = $topic, json = $json, content_hash = $hash, retired = 0, updated_at = $now
+                """,
+                ("$id", lesson.Id), ("$topic", lesson.Topic), ("$json", json), ("$hash", hash), ("$now", nowMs));
+            changed++;
+        }
+        foreach (var id in existing.Where(e => !e.Value.Retired && !seen.Contains(e.Key)).Select(e => e.Key))
+            Execute(connection, tx, "UPDATE lessons SET retired = 1, updated_at = $now WHERE id = $id", ("$id", id), ("$now", nowMs));
+        tx.Commit();
+        return changed;
+    }
+
+    public IReadOnlyList<Lesson> GetLessons()
+    {
+        using var connection = Connect();
+        using var cmd = Command(connection, null, "SELECT json FROM lessons WHERE retired = 0 ORDER BY id");
+        using var reader = cmd.ExecuteReader();
+        var result = new List<Lesson>();
+        while (reader.Read()) result.Add(JsonSerializer.Deserialize<Lesson>(reader.GetString(0), StorageJson)!);
+        return result;
+    }
+
+    public Lesson? GetLesson(string id)
+    {
+        using var connection = Connect();
+        using var cmd = Command(connection, null, "SELECT json FROM lessons WHERE id = $id AND retired = 0", ("$id", id));
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Lesson>(json, StorageJson) : null;
+    }
+
+    public sealed record LessonProgress(string LessonId, DateTimeOffset? OpenedAt, DateTimeOffset? ReadAt);
+
+    public IReadOnlyDictionary<string, LessonProgress> GetLessonProgress()
+    {
+        using var connection = Connect();
+        using var cmd = Command(connection, null, "SELECT lesson_id, opened_at, read_at FROM lesson_progress");
+        using var reader = cmd.ExecuteReader();
+        var result = new Dictionary<string, LessonProgress>();
+        while (reader.Read())
+        {
+            DateTimeOffset? At(int i) => reader.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(i));
+            result[reader.GetString(0)] = new LessonProgress(reader.GetString(0), At(1), At(2));
+        }
+        return result;
+    }
+
+    /// <summary>Notes that a lesson was opened (first time only) or read to the end (<paramref name="read"/>).</summary>
+    public void MarkLesson(string lessonId, bool read, DateTimeOffset now)
+    {
+        using var connection = Connect();
+        var ms = now.ToUnixTimeMilliseconds();
+        Execute(connection, null,
+            """
+            INSERT INTO lesson_progress (lesson_id, opened_at, read_at) VALUES ($id, $now, CASE WHEN $read THEN $now END)
+            ON CONFLICT(lesson_id) DO UPDATE SET read_at = COALESCE(read_at, CASE WHEN $read THEN $now END)
+            """,
+            ("$id", lessonId), ("$now", ms), ("$read", read));
+    }
+
+    public IReadOnlySet<string> GetReadLessonQuestionIds()
+    {
+        var progress = GetLessonProgress();
+        return GetLessons().Where(l => progress.TryGetValue(l.Id, out var p) && p.ReadAt is not null)
+            .SelectMany(l => l.Questions).ToHashSet();
+    }
+
     public IReadOnlyList<Question> GetActiveQuestions()
     {
         using var connection = Connect();

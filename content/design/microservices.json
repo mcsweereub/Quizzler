@@ -1,0 +1,786 @@
+{
+  "$schema": "../../schema/questions.schema.json",
+  "questions": [
+    {
+      "id": "design-microservices-0001",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 2,
+      "tags": ["microservices", "data-ownership"],
+      "prompt": "Which microservices rule says each service owns its data, and other services can only reach that data through the service's API?",
+      "answer": "Database per service",
+      "accepted": ["database-per-service", "data per service"],
+      "distractors": ["Shared database", "CQRS", "Sharding"],
+      "explanation": "Private data lets a team change its schema and storage technology without coordinating with others. It doesn't have to mean a separate server: separate schemas or tables with enforced access rules also work, as long as no other service reads them directly."
+    },
+    {
+      "id": "design-microservices-0002",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["microservices", "shared-database", "coupling", "trade-offs"],
+      "prompt": "Why is it a problem for several microservices to read and write the same database tables?",
+      "answer": "The shared schema becomes a hidden contract: one team's schema change can break other services, services can't be deployed or scaled independently, nobody clearly owns the data's rules, and the database becomes a shared bottleneck and single point of failure.",
+      "distractors": [
+        "Databases can't accept connections from more than one application at a time.",
+        "Shared tables are slower to query because the database locks the whole table per service.",
+        "It's only a problem if the services are written in different languages."
+      ],
+      "recall": "self",
+      "explanation": "Integrating through a database couples services more tightly than any API does, because every column is effectively public. It's a common reason a microservices migration turns into a \"distributed monolith\"."
+    },
+    {
+      "id": "design-microservices-0003",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["saga", "distributed-transactions"],
+      "prompt": "Which pattern runs a business transaction across services as a sequence of local transactions, each with a compensating action that undoes it if a later step fails?",
+      "answer": "Saga",
+      "accepted": ["saga pattern", "a saga"],
+      "distractors": ["Two-phase commit", "Transactional outbox", "Circuit breaker"],
+      "explanation": "For example: reserve stock → charge payment → book shipping. If payment fails, a compensating \"release stock\" step runs. Sagas give up atomicity and isolation, so other requests can see intermediate states, but they avoid holding locks across services."
+    },
+    {
+      "id": "design-microservices-0004",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": ["saga", "orchestration", "choreography", "trade-offs"],
+      "prompt": "Saga choreography versus orchestration: what's the trade-off?",
+      "answer": "Choreography: each service reacts to the others' events, so there's no central coordinator and coupling stays low, but the overall flow is implicit, spread across services, and hard to follow, monitor or change. Orchestration: one coordinator tells each service what to do and tracks the saga's state, which makes the flow explicit and failure handling easier, at the cost of a central component that knows every step.",
+      "distractors": [
+        "Choreography uses two-phase commit and orchestration doesn't, so orchestration is always faster.",
+        "Orchestration needs every service in the same process; choreography works across machines.",
+        "They're the same thing: orchestration is just the name used in Kubernetes."
+      ],
+      "recall": "self",
+      "explanation": "Choreography suits short flows with few steps; once a saga has many steps or complicated compensations, an orchestrator (a workflow engine, or a state machine in a library like MassTransit) is easier to reason about and to observe."
+    },
+    {
+      "id": "design-microservices-0005",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["two-phase-commit", "distributed-transactions", "trade-offs"],
+      "prompt": "Why is two-phase commit (2PC) usually avoided between microservices?",
+      "answer": "It's blocking: participants hold locks until the coordinator decides, so one slow or failed participant (or coordinator) stalls everyone, and services' availability becomes coupled. Many message brokers and NoSQL stores don't support it either.",
+      "distractors": [
+        "Because it only works with a single database, so it can't involve two services.",
+        "Because it never commits anything until all services restart.",
+        "Because it's insecure: the coordinator sends data in plain text."
+      ],
+      "recall": "self",
+      "explanation": "2PC gives atomicity across resources, but the price is waiting for the slowest participant while holding locks. Microservices usually accept eventual consistency instead, with sagas for multi-step workflows and the outbox pattern to keep messages and data in step."
+    },
+    {
+      "id": "design-microservices-0006",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["outbox", "messaging", "reliability"],
+      "prompt": "Which pattern saves an outgoing message to a table in the same database transaction as the business change, with a separate process publishing it to the broker afterwards?",
+      "answer": "Transactional outbox",
+      "accepted": ["outbox", "outbox pattern", "transactional outbox pattern"],
+      "distractors": ["Inbox pattern", "Saga", "Event sourcing"],
+      "explanation": "Because the message and the data are committed atomically, a crash can't leave an order saved without its event (or an event for an order that doesn't exist). Delivery is at-least-once, so consumers must be idempotent. The inbox pattern is the consumer-side counterpart: it records processed message ids to drop duplicates."
+    },
+    {
+      "id": "design-microservices-0007",
+      "type": "pick-the-code",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": ["outbox", "dual-write", "messaging"],
+      "prompt": "Which code guarantees that the `OrderPlaced` event is published if and only if the order is saved (eventually), even if the process crashes at any point?",
+      "answer": "db.Orders.Add(order);\ndb.OutboxMessages.Add(new OutboxMessage(\n    \"OrderPlaced\", JsonSerializer.Serialize(new OrderPlaced(order.Id))));\nawait db.SaveChangesAsync(); // one transaction: both or neither\n\n// A background worker publishes unsent outbox rows, then marks them sent.",
+      "distractors": [
+        "db.Orders.Add(order);\nawait db.SaveChangesAsync();\nawait bus.PublishAsync(new OrderPlaced(order.Id));",
+        "await bus.PublishAsync(new OrderPlaced(order.Id));\ndb.Orders.Add(order);\nawait db.SaveChangesAsync();",
+        "await using var tx = await db.Database.BeginTransactionAsync();\ndb.Orders.Add(order);\nawait db.SaveChangesAsync();\nawait bus.PublishAsync(new OrderPlaced(order.Id));\nawait tx.CommitAsync();"
+      ],
+      "explanation": "The other three are \"dual writes\" to two systems that can't share a transaction. Saving then publishing loses the event if the process dies in between; publishing first announces an order that may never be saved. Publishing inside the transaction doesn't help either: the broker can't roll back if the commit fails afterwards."
+    },
+    {
+      "id": "design-microservices-0008",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 2,
+      "tags": ["api-gateway"],
+      "prompt": "Which component is the single entry point for external clients, routing requests to the right services and handling cross-cutting concerns such as authentication, rate limiting and TLS?",
+      "answer": "API gateway",
+      "accepted": ["gateway", "an API gateway"],
+      "distractors": ["Service mesh", "Service registry", "Message broker"],
+      "explanation": "A gateway (in .NET often YARP, or a managed cloud gateway) hides the internal service layout from clients. A service mesh handles traffic *between* services (east-west) rather than from outside clients (north-south)."
+    },
+    {
+      "id": "design-microservices-0009",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["bff", "api-design"],
+      "prompt": "Which pattern gives each kind of client (web app, mobile app) its own API layer in front of the services, shaped to exactly what that client needs?",
+      "answer": "Backend for Frontend",
+      "accepted": ["BFF", "backends for frontends", "backend for frontends"],
+      "distractors": ["API gateway", "Sidecar", "Anti-corruption layer"],
+      "explanation": "A mobile BFF can combine several service calls into one small response for slow networks, while the web BFF can return richer data and handle cookie-based auth. It's usually owned by the team that builds that client, unlike one general-purpose gateway shared by everyone."
+    },
+    {
+      "id": "design-microservices-0010",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["distributed-monolith", "coupling"],
+      "prompt": "What is a \"distributed monolith\"?",
+      "answer": "A system split into services that are still so tightly coupled (shared database, chained synchronous calls, shared models) that they must be changed and deployed together, so you pay the costs of distribution without getting independence.",
+      "distractors": [
+        "A monolith deployed to several data centres for redundancy.",
+        "A monolith whose database is sharded across several servers.",
+        "A microservices system that uses a single API gateway."
+      ],
+      "recall": "self",
+      "explanation": "Warning signs: releases that need several services deployed in lockstep, one service down taking the whole system down, and \"simple\" features that need changes in five repos. It's the worst of both worlds, and usually comes from splitting along technical layers instead of business capabilities."
+    },
+    {
+      "id": "design-microservices-0011",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["synchronous-communication", "messaging", "trade-offs"],
+      "prompt": "Synchronous calls (HTTP or gRPC) versus asynchronous messaging between services: what's the trade-off?",
+      "answer": "Synchronous calls are simple and give an immediate answer, but couple availability and latency: if a downstream service is slow or down, so is the caller, and long call chains multiply failure. Messaging decouples services in time and absorbs load spikes, but adds a broker to run, eventual consistency, duplicate or out-of-order messages, and harder debugging.",
+      "distractors": [
+        "Messaging is always faster because messages skip the network; synchronous calls go over TCP.",
+        "Synchronous calls can't return errors, so failures are only visible with messaging.",
+        "There's no difference in coupling: a queue fails exactly when the consumer fails."
+      ],
+      "recall": "self",
+      "explanation": "A useful rule: use a synchronous call when the caller truly needs the answer to continue (a query, a validation), and an event when other services only need to react to something that has happened (\"OrderPlaced\"). The availability of a synchronous chain is roughly the product of each service's availability."
+    },
+    {
+      "id": "design-microservices-0012",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["bulkhead", "resilience"],
+      "prompt": "Which resilience pattern isolates resources per dependency (e.g. a separate connection pool or concurrency limit for each downstream service), so one failing dependency can't use up everything?",
+      "answer": "Bulkhead",
+      "accepted": ["bulkhead pattern", "bulkhead isolation"],
+      "distractors": ["Circuit breaker", "Retry with backoff", "Timeout"],
+      "explanation": "Named after a ship's watertight compartments: if calls to a slow reporting service fill its own small pool, checkout calls still have theirs. A circuit breaker is complementary, since it stops calling a failing service; the bulkhead limits how much damage it can do while it's still being called."
+    },
+    {
+      "id": "design-microservices-0013",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 2,
+      "tags": ["kubernetes", "health-checks"],
+      "prompt": "Which Kubernetes probe decides whether a pod should receive traffic right now, as opposed to whether it should be restarted?",
+      "answer": "Readiness probe",
+      "accepted": ["readiness", "readiness check"],
+      "distractors": ["Liveness probe", "Startup probe", "Load balancer probe"],
+      "explanation": "Failing readiness takes the pod out of the Service's endpoints until it recovers (e.g. while warming a cache); failing liveness gets the container restarted. A startup probe only delays the other probes until a slow-starting app is up. In ASP.NET Core you'd map them as separate health-check endpoints with tags."
+    },
+    {
+      "id": "design-microservices-0014",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": ["health-checks", "kubernetes", "trade-offs"],
+      "prompt": "Why shouldn't a liveness check call the database and other downstream dependencies?",
+      "answer": "If the database goes down, every instance fails liveness and gets restarted. That doesn't fix the database, drops in-flight work, and can cause a restart storm that hits the database again as it recovers. Liveness should only report that the process itself is healthy (not deadlocked or out of memory); dependency checks belong in readiness, or nowhere.",
+      "distractors": [
+        "Because liveness checks run before the app starts, so the connection string isn't loaded yet.",
+        "Because Kubernetes forbids network calls from health-check endpoints.",
+        "No reason: checking every dependency in liveness gives the most accurate restart decisions."
+      ],
+      "recall": "self",
+      "explanation": "Restarting is only the right fix for problems inside the process. Even readiness checks on shared dependencies can take every pod out of service at once, which is why some teams only check things a single instance can fail at on its own."
+    },
+    {
+      "id": "design-microservices-0015",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["observability", "opentelemetry", "tracing"],
+      "prompt": "Which vendor-neutral standard, supported in .NET through `ActivitySource` and the OpenTelemetry SDK, collects traces, metrics and logs so one request can be followed across services?",
+      "answer": "OpenTelemetry",
+      "accepted": ["OTel", "Open Telemetry"],
+      "distractors": ["Prometheus", "Serilog", "Application Insights"],
+      "explanation": "OpenTelemetry defines the APIs, data model and wire protocol (OTLP), so you instrument once and send the data to any backend (Jaeger, Grafana, Azure Monitor, Datadog). Prometheus is a metrics database, Serilog a logging library and Application Insights one particular backend."
+    },
+    {
+      "id": "design-microservices-0016",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["distributed-tracing", "http", "context-propagation"],
+      "prompt": "Which HTTP header, defined by the W3C Trace Context standard, carries the trace id and parent span id from one service to the next so their spans join one distributed trace?",
+      "answer": "traceparent",
+      "accepted": ["traceparent header", "W3C traceparent"],
+      "distractors": ["X-Forwarded-For", "X-Request-Id", "Authorization"],
+      "explanation": "`traceparent: 00-<trace-id>-<parent-span-id>-<flags>` is added automatically by .NET's `HttpClient` and read by ASP.NET Core, which is why traces connect without extra code. `X-Request-Id` is an informal per-request id with no parent-child structure, and `X-Forwarded-For` lists client IPs through proxies."
+    },
+    {
+      "id": "design-microservices-0017",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": ["testing", "contract-testing"],
+      "prompt": "Which kind of test has each consumer publish the requests and responses it relies on, so the provider's build fails if a change would break them (e.g. with Pact)?",
+      "answer": "Consumer-driven contract testing",
+      "accepted": ["contract testing", "contract tests", "consumer-driven contracts", "consumer driven contract tests"],
+      "distractors": ["End-to-end testing", "Snapshot testing", "Load testing"],
+      "explanation": "Contract tests catch breaking API changes in each service's own pipeline, in seconds, without deploying every service together for slow and flaky end-to-end tests. They check the shape of the interaction, not business behaviour, so they complement other tests rather than replacing them."
+    },
+    {
+      "id": "design-microservices-0018",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["microservices", "trade-offs", "when-not-to"],
+      "prompt": "When are microservices the wrong choice?",
+      "answer": "For a small team or an early product with an unclear domain: you pay for network calls, distributed data and consistency, separate deployments, monitoring and on-call for every service, and wrong boundaries are expensive to move. They pay off when several independent teams need to deploy and scale parts of the system separately; until then a modular monolith is usually better.",
+      "distractors": [
+        "Only when the system is written in C#, because .NET can't run in containers.",
+        "Never: microservices are always faster, cheaper and simpler than a monolith.",
+        "Whenever the app needs a database, because services can't share data at all."
+      ],
+      "recall": "self",
+      "explanation": "Microservices mainly solve an organisational problem (letting teams work and release independently) at a technical cost. Interviewers like to hear that trade-off made explicitly, rather than microservices treated as the default \"modern\" architecture."
+    },
+    {
+      "id": "design-microservices-0019",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 2,
+      "tags": ["grpc", "service-communication"],
+      "prompt": "Which RPC framework, built on HTTP/2 and Protocol Buffers, is a common choice for fast, strongly typed calls between internal services?",
+      "answer": "gRPC",
+      "distractors": ["SignalR", "GraphQL", "SOAP"],
+      "explanation": "gRPC generates client and server code from a `.proto` contract and sends compact binary messages, with streaming in both directions. ASP.NET Core supports it with `Grpc.AspNetCore`. SignalR is for real-time push to browsers, and GraphQL is a query language mostly used for client-facing APIs."
+    },
+    {
+      "id": "design-microservices-0020",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": ["grpc", "rest", "trade-offs"],
+      "prompt": "gRPC versus REST with JSON for communication between services: what's the trade-off?",
+      "answer": "gRPC: compact binary messages, HTTP/2 multiplexing and streaming, and strongly typed clients generated from a .proto contract, so it's faster and catches contract mismatches at compile time. But it's harder to inspect and call by hand, browsers can't call it directly (they need gRPC-Web), and it needs tooling. REST with JSON works with anything, is human-readable and works with HTTP caching, so it suits public and browser-facing APIs.",
+      "distractors": [
+        "gRPC can't be used inside a data centre, only over the public internet.",
+        "REST is always faster because JSON is smaller than Protocol Buffers.",
+        "gRPC has no contract, so clients discover the API at runtime by reflection."
+      ],
+      "recall": "self",
+      "explanation": "A common split is gRPC for internal service-to-service calls and REST (or GraphQL) at the edge. Protobuf's field numbers also make backward-compatible changes explicit, which helps when many services evolve independently."
+    },
+    {
+      "id": "design-microservices-0021",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["idempotency", "retries", "payments"],
+      "prompt": "A client times out and retries `POST /payments`. Which technique lets the server recognise the retry and return the original result instead of charging the card twice?",
+      "answer": "Idempotency key",
+      "accepted": ["idempotency keys", "Idempotency-Key header", "idempotency-key"],
+      "distractors": ["ETag with If-Match", "Correlation id", "Retry-After header"],
+      "explanation": "The client generates a unique key per logical operation and sends it with every attempt (often as an `Idempotency-Key` header). The server stores the key with the result and replays the result for repeats. `If-Match` guards against concurrent edits to an existing resource, and a correlation id only links log entries, so neither prevents a duplicate POST."
+    },
+    {
+      "id": "design-microservices-0022",
+      "type": "concept",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": ["sidecar", "service-mesh"],
+      "prompt": "Which deployment pattern runs a helper process next to each service instance (for example a proxy handling mTLS, retries and telemetry), as a service mesh like Istio or Linkerd does?",
+      "answer": "Sidecar",
+      "accepted": ["sidecar pattern", "sidecar proxy"],
+      "distractors": ["Bulkhead", "Strangler fig", "Backend for Frontend"],
+      "explanation": "The sidecar shares the service's lifecycle (in Kubernetes, the same pod) and handles networking concerns outside the application code, in any language. The cost is an extra process per instance, added latency per hop, and a mesh's control plane to operate."
+    },
+    {
+      "id": "design-microservices-0023",
+      "type": "scenario",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": [
+        "saga",
+        "outbox",
+        "idempotency"
+      ],
+      "passage": "The Order service's `PlaceOrder` endpoint does this in one request:\n1. Save the order with status Pending in the Orders database.\n2. `POST` to the Payment service to charge the card.\n3. `POST` to the Inventory service to reserve the stock.\n4. Mark the order Confirmed.\n\nIf step 3 throws, a `catch` block calls Payment's refund endpoint. In production three things keep happening. Some customers are charged twice: step 2 timed out, the browser showed an error, and the customer clicked \"Place order\" again. Some orders stay Pending forever: the Order service's pod restarted between steps 2 and 3. And occasionally the refund call fails too, and nobody notices.",
+      "prompt": "Explain why each of these failures happens, and redesign the checkout so it is reliable.",
+      "rubric": [
+        "There is no transaction across services: a crash or timeout between the calls leaves the work half done, and in-memory try/catch compensation is lost when the process dies.",
+        "Model checkout as a saga: local transactions with compensating actions (refund, release stock), with saga state persisted so it resumes after a crash.",
+        "Make payment idempotent with an idempotency key (e.g. the order id), so a retry after a timeout doesn't charge twice.",
+        "Publish messages reliably with a transactional outbox (save the order and the outgoing message in one local transaction) rather than calling and hoping.",
+        "Failed compensations must be retried and, if they keep failing, surfaced (a dead-letter queue, an alert), never silently dropped."
+      ],
+      "answer": "The endpoint pretends three databases are one transaction. A timeout on the payment call doesn't mean it failed: the charge may have gone through, and the second click starts a brand-new order and a second charge, because nothing identifies it as the same purchase. The stuck orders are the pod dying between steps: the only record that step 3 was still to do lived in the process's memory. The silent refund failures happen because the compensation is a one-shot call inside a `catch`, with no retry and no record that it's owed.\n\nRedesign it as a persisted saga. `PlaceOrder` saves the order as Pending and an `OrderPlaced` message in an outbox table in the same local transaction, then returns 202. A relay publishes outbox messages, so a crash only delays them. A saga orchestrator (or choreographed handlers) drives payment, then the stock reservation, recording each step. On \"out of stock\" it issues a refund, which is retried until it succeeds and sent to a dead-letter queue with an alert if it never does. Payment takes the order id as an idempotency key, so duplicate messages and the customer's second click return the original result instead of charging again.",
+      "explanation": "Across services you get local transactions plus messaging, so reliability comes from persisted saga state, the outbox and idempotent steps. The most common mistake is treating a timeout as a failure and retrying without an idempotency key."
+    },
+    {
+      "id": "design-microservices-0024",
+      "type": "scenario",
+      "topic": "design/microservices",
+      "difficulty": 4,
+      "tags": [
+        "resilience",
+        "circuit-breaker",
+        "timeouts",
+        "retries"
+      ],
+      "passage": "Incident report: at 14:02 the Recommendations service's database slowed down, and its p99 latency went from 80 ms to 9 s. The Product Page API calls Recommendations on every page view, using `HttpClient`'s default timeout (100 seconds) and a retry policy of 5 immediate retries.\n\nBy 14:05 the Product Page API had run out of threads and outgoing connections. Product pages, which only use recommendations for a sidebar, failed completely, and so did the Catalog search endpoint hosted in the same API. The Recommendations database got even slower under the extra load. Restarting the API helped for about two minutes.",
+      "prompt": "Analyse why a slow sidebar dependency took down the whole API, and say which resilience measures would have contained it.",
+      "rubric": [
+        "The 100-second timeout let requests pile up waiting, exhausting threads and connections: a slow dependency is worse than a failing one.",
+        "Immediate retries multiplied the load on a struggling service (a retry storm); retries need a small limit, exponential backoff with jitter, and only transient errors.",
+        "A circuit breaker would stop calling Recommendations after repeated failures or slowness, failing fast and giving it time to recover.",
+        "A bulkhead (separate connection or concurrency limits per dependency) would keep Catalog search and the rest of the API working.",
+        "Graceful degradation: the sidebar is optional, so fall back to cached or no recommendations instead of failing the page."
+      ],
+      "answer": "Nothing limited how long or how often the API would wait on Recommendations. With a 100-second timeout, every page view during the slowdown held a thread and a connection for up to 9 s or more, and new requests kept arriving, so the API's pools drained. That is how a sidebar took down unrelated endpoints like Catalog search, which shared those pools. Five immediate retries turned each slow call into six, piling more load onto the database that was the problem, which is why it got worse and why restarts only bought minutes.\n\nTo contain it: give the call a timeout that fits the page's budget (say 500 ms to 1 s), and allow at most one or two retries for transient errors, with exponential backoff and jitter. Wrap it in a circuit breaker that opens when failures or timeouts pass a threshold, so calls fail instantly and Recommendations can recover, with half-open trials to close it again. Give Recommendations its own bulkhead, a dedicated connection limit or concurrency limiter, so it can never use up the resources Catalog needs. And degrade gracefully: render the page with cached or empty recommendations when the call fails or the breaker is open.",
+      "explanation": "Timeouts, limited retries with jittered backoff, circuit breakers, bulkheads and fallbacks are layers that each stop a different part of a cascading failure. A common mistake is adding retries without timeouts or breakers, which turns a slowdown into an outage."
+    },
+    {
+      "id": "design-microservices-0025",
+      "type": "scenario",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": [
+        "database-per-service",
+        "reporting",
+        "events"
+      ],
+      "passage": "After splitting a monolith into Orders, Customers and Catalog services, each with its own database, the finance team asks for a nightly report: revenue by customer segment and product category.\n\nDeveloper A proposes giving the reporting job read access to all three databases and joining them through linked servers. Developer B proposes that the reporting job call each service's REST API for every order, about 2 million orders a month, to fetch the customer and product details.",
+      "prompt": "What is wrong with each proposal, and how would you provide the data instead?",
+      "rubric": [
+        "Reading the services' databases directly breaks database-per-service: the report couples to their internal schemas, so the services can no longer change their tables independently.",
+        "Calling the APIs once per order is chatty and slow at this volume, and puts heavy load on the operational services.",
+        "Have the services publish events (orders placed, customer segment changes, product categorisation) and build a separate reporting store or data warehouse from them.",
+        "The reporting store is eventually consistent, which is fine for a nightly report, and it can be denormalised for the queries finance needs."
+      ],
+      "answer": "Proposal A quietly undoes the split. Once the report joins the three databases, their table structures become a public contract: renaming a column in Customers breaks finance's report, so every schema change needs coordinating with reporting, which is the coupling database-per-service exists to prevent. Proposal B respects the boundaries but not physics. Millions of fine-grained HTTP calls a night are slow and fragile, and they hammer services built for transactional traffic.\n\nGive reporting its own read model instead. Orders, Customers and Catalog publish integration events (`OrderPlaced` with lines and amounts, `CustomerSegmentChanged`, `ProductCategorised`), ideally through an outbox. A reporting component consumes them into a denormalised store or warehouse built for \"revenue by segment and category\". It's eventually consistent, but a nightly report doesn't care about a few seconds' lag, and the services stay free to change their internals.",
+      "explanation": "Cross-service queries are usually answered by a separate read model fed by events (or change data capture), not by sharing databases or making chatty API calls. Shared database access is the most common way teams accidentally rebuild a monolith."
+    },
+    {
+      "id": "design-microservices-0026",
+      "type": "scenario",
+      "topic": "design/microservices",
+      "difficulty": 3,
+      "tags": [
+        "messaging",
+        "coupling",
+        "events"
+      ],
+      "passage": "When a user registers, the Accounts service saves the user, then calls the Email service to send a welcome email, then the CRM service to create a contact, then the Analytics service to record the sign-up. It waits for each call before returning `201 Created`.\n\nSign-ups fail whenever the CRM is down for maintenance. Registration's p95 latency is 4 seconds. The marketing team now wants a new Rewards service to give new users points, and that requires changing and redeploying Accounts.",
+      "prompt": "Identify the coupling problems in this design, and propose a better one, including what your design costs.",
+      "rubric": [
+        "Temporal coupling: registration only works when every downstream service is up, and the latencies add up.",
+        "Accounts knows every consumer, so adding one (Rewards) means changing Accounts: the knowledge points the wrong way.",
+        "Publish a `UserRegistered` event after saving the user (ideally via an outbox); Email, CRM, Analytics and Rewards subscribe and process it asynchronously.",
+        "Costs: eventual consistency (the email may arrive a little later), consumers must be idempotent, retries and dead-letter handling are needed, and there's a broker to run and monitor."
+      ],
+      "answer": "Registration is chained to three systems it doesn't need in order to succeed. Its availability is roughly the product of all four services' availability, so CRM maintenance becomes a sign-up outage, and its latency is the sum of every call. Accounts also knows about each consumer, so every new reaction to a sign-up, like Rewards, means editing and redeploying the one service that shouldn't care.\n\nMake sign-up an event. Accounts saves the user and a `UserRegistered` message in the same transaction (an outbox), and returns 201 straight away. A broker delivers the event to Email, CRM, Analytics and now Rewards, each subscribing independently. If CRM is down, its messages wait in its queue and are processed when it's back. The costs: everything downstream happens a little later; consumers see at-least-once delivery, so they must be idempotent (e.g. \"create the contact if it doesn't exist\"); poison messages need retries and a dead-letter queue; and someone has to run and monitor the broker.",
+      "explanation": "Asynchronous events remove temporal coupling and invert the knowledge, so producers don't know their consumers. The trade is eventual consistency and the operational work of messaging; forgetting idempotent consumers is the classic bug."
+    }
+  ],
+  "lessons": [
+    {
+      "id": "design-microservices-l01",
+      "topic": "design/microservices",
+      "title": "Sagas and the outbox: one business transaction across services",
+      "summary": "What you lose when each service owns its database, how a saga replaces the transaction with local steps and compensations, choreography versus orchestration, and the outbox and idempotency that make it reliable.",
+      "minutes": 11,
+      "sections": [
+        {
+          "heading": "Why you lose the transaction",
+          "text": "In a monolith, placing an order is one database transaction: insert the order, record the payment, decrement stock, commit. Either all of it happens or none of it does.\n\nSplit that into Order, Payment and Inventory services, each owning its own database (the **database-per-service** rule, which is what lets them change and deploy independently), and that transaction is gone. No single database sees all three changes.\n\nWhy not a distributed transaction (two-phase commit)? A coordinator asks every participant to prepare, then to commit. While it waits, every participant holds locks. If the coordinator or the network fails at the wrong moment, those locks stay held. All participants must be up at the same moment, which multiplies the chance of failure. And many message brokers and cloud databases don't support it at all. Microservices give up atomicity across services and design for it instead."
+        },
+        {
+          "heading": "Sagas: a chain of local transactions",
+          "text": "A **saga** is a sequence of local transactions, one per service. Each step commits in its own database, then triggers the next. If a later step fails, the saga runs **compensating transactions** for the steps that already committed, in reverse order: refund the payment, release the stock, cancel the order.\n\nTwo things make this different from a rollback:\n- **Compensation is a semantic undo, not an erasure.** The charge happened and the refund is a new transaction. Customers can see both on a statement.\n- **Intermediate states are visible.** Between steps the order really is \"Pending\", so the model, the UI and other services have to treat Pending as a legitimate state.\n\nSome steps can't be undone at all (an email that's been sent, goods handed to a courier). Put them last, after the point where the saga can no longer fail for business reasons."
+        },
+        {
+          "heading": "Choreography or orchestration",
+          "text": "There are two ways to drive the steps.\n\n- **Choreography**: no coordinator. Each service reacts to events and publishes its own: Order publishes `OrderPlaced`, Payment reacts and publishes `PaymentTaken`, Inventory reacts to that. It's simple and loosely coupled for two or three steps, but the flow exists only implicitly across services. \"What happens when stock runs out?\" means reading three codebases, and cycles creep in.\n- **Orchestration**: a saga orchestrator (a persisted state machine) sends commands (`TakePayment`, `ReserveStock`), waits for replies and decides what's next, including compensations and timeouts. The flow is explicit, testable and observable in one place. The risk is the orchestrator growing into a god service that holds other services' business logic.\n\nIn .NET, MassTransit state machines, NServiceBus sagas, Durable Functions and Temporal all provide persisted orchestration. The key word is *persisted*: saga state must survive a crash, otherwise a restart mid-saga leaves orders stuck."
+        },
+        {
+          "heading": "The dual-write problem and the outbox",
+          "text": "Every step has the same trap: \"save my change, then publish a message\". If the process crashes between the two, the order exists but nobody hears about it. If you publish first and then the save fails, other services act on an order that doesn't exist. Two systems (database and broker) can't be written atomically.\n\nThe **transactional outbox** fixes it with the one transaction you do have:\n\n```csharp\nawait using var tx = await db.Database.BeginTransactionAsync(ct);\ndb.Orders.Add(order);\ndb.Outbox.Add(OutboxMessage.From(new OrderPlaced(order.Id, order.Total)));\nawait db.SaveChangesAsync(ct);\nawait tx.CommitAsync(ct);\n// A background relay reads unsent outbox rows, publishes them to the broker, then marks them sent.\n```\n\nThe order and the message are committed together or not at all. The relay may crash after publishing but before marking the row as sent, so it publishes again later. Delivery is **at least once**."
+        },
+        {
+          "heading": "Idempotency: surviving duplicates and retries",
+          "text": "At-least-once delivery means every consumer will eventually see a message twice. Clients retry too: a timeout doesn't mean the request failed, only that you don't know. Every step must be safe to repeat:\n- **Idempotency keys**: the caller sends a key (the order id works well) and the service stores it with the result, so a repeat returns the original result instead of charging again.\n- **An inbox or processed-messages table**: record handled message ids in the same transaction as the work, and skip any you've seen.\n- **Naturally idempotent operations**: \"set status to Paid\" can be repeated safely; \"add 10 points\" can't.\n\nSagas, the outbox and idempotency work as a set. Sagas give you recoverable multi-step work, the outbox makes each step's messages reliable, and idempotency makes the retries that reliability causes harmless."
+        }
+      ],
+      "diagram": {
+        "nodes": [
+          {
+            "id": "client",
+            "label": "Customer",
+            "x": 0,
+            "y": 1,
+            "kind": "client"
+          },
+          {
+            "id": "orders",
+            "label": "Order service",
+            "x": 1,
+            "y": 1
+          },
+          {
+            "id": "ordersdb",
+            "label": "Orders DB + outbox",
+            "x": 1,
+            "y": 2,
+            "kind": "store"
+          },
+          {
+            "id": "broker",
+            "label": "Message broker",
+            "x": 2,
+            "y": 1,
+            "kind": "queue"
+          },
+          {
+            "id": "payment",
+            "label": "Payment service",
+            "x": 3,
+            "y": 0
+          },
+          {
+            "id": "inventory",
+            "label": "Inventory service",
+            "x": 3,
+            "y": 2
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "orders",
+            "label": "Place order"
+          },
+          {
+            "from": "orders",
+            "to": "ordersdb",
+            "label": "one local tx"
+          },
+          {
+            "from": "ordersdb",
+            "to": "broker",
+            "label": "relay",
+            "dashed": true
+          },
+          {
+            "from": "broker",
+            "to": "payment",
+            "label": "deliver",
+            "dashed": true
+          },
+          {
+            "from": "payment",
+            "to": "broker",
+            "label": "publish",
+            "dashed": true
+          },
+          {
+            "from": "broker",
+            "to": "inventory",
+            "label": "deliver",
+            "dashed": true
+          },
+          {
+            "from": "inventory",
+            "to": "broker",
+            "label": "publish",
+            "dashed": true
+          },
+          {
+            "from": "broker",
+            "to": "orders",
+            "label": "outcome",
+            "dashed": true
+          }
+        ],
+        "steps": [
+          {
+            "caption": "The Order service saves the order as **Pending** and an `OrderPlaced` message in its outbox, in **one local transaction**: both are saved or neither is.",
+            "highlight": [
+              "client",
+              "orders",
+              "ordersdb",
+              "client>orders",
+              "orders>ordersdb"
+            ]
+          },
+          {
+            "caption": "A relay publishes outbox messages to the broker. If it crashes, it publishes again after restarting, so delivery is **at least once**.",
+            "highlight": [
+              "ordersdb",
+              "broker",
+              "ordersdb>broker"
+            ]
+          },
+          {
+            "caption": "Payment takes the money in its own local transaction, using the order id as an **idempotency key** so a duplicate message can't charge twice, and publishes `PaymentTaken`.",
+            "highlight": [
+              "broker",
+              "payment",
+              "broker>payment",
+              "payment>broker"
+            ]
+          },
+          {
+            "caption": "Inventory tries to reserve the stock and finds none. Its step fails, and nothing can roll back the payment that has already committed.",
+            "highlight": [
+              "broker",
+              "inventory",
+              "broker>inventory",
+              "inventory>broker"
+            ],
+            "bad": true
+          },
+          {
+            "caption": "So the saga **compensates**: Payment receives `ReservationFailed` and refunds, which is a new transaction that semantically undoes the charge.",
+            "highlight": [
+              "broker",
+              "payment",
+              "broker>payment"
+            ]
+          },
+          {
+            "caption": "The Order service hears the outcome and marks the order **Cancelled**. Throughout, the order was visibly Pending: sagas trade isolation for availability.",
+            "highlight": [
+              "broker",
+              "orders",
+              "ordersdb",
+              "broker>orders",
+              "orders>ordersdb"
+            ]
+          }
+        ],
+        "after": 2
+      },
+      "checks": [
+        "design-microservices-0023"
+      ],
+      "questions": [
+        "design-microservices-0001",
+        "design-microservices-0002",
+        "design-microservices-0003",
+        "design-microservices-0004",
+        "design-microservices-0005",
+        "design-microservices-0006",
+        "design-microservices-0007",
+        "design-microservices-0021"
+      ]
+    },
+    {
+      "id": "design-microservices-l02",
+      "topic": "design/microservices",
+      "title": "Resilience: timeouts, retries, circuit breakers and bulkheads",
+      "summary": "How one slow dependency cascades into an outage, and the layered defences against it: timeouts, retries with backoff and jitter, circuit breakers, bulkheads and graceful degradation, configured with .NET's resilience library.",
+      "minutes": 10,
+      "sections": [
+        {
+          "heading": "Failure is normal, and slow is worse than down",
+          "text": "Every network call between services can fail outright, be slow, or succeed without you knowing (it timed out on your side after the other side committed). In a chain of synchronous calls the odds multiply: five services at 99.9% availability each give about 99.5% for the chain, which is roughly 44 hours of failure a year instead of 9.\n\nA dependency that's down is the easy case: the call fails fast and you handle it. A dependency that's **slow** is the dangerous one. Each waiting request holds a thread, a socket and memory. Requests keep arriving at the normal rate but leave at the slow rate, so the waiting ones pile up until the caller runs out of resources and fails at things that never touched the slow service. That's a **cascading failure**."
+        },
+        {
+          "heading": "Timeouts: decide how long you'll wait",
+          "text": "`HttpClient`'s default timeout is 100 seconds, far longer than any user will wait for a page. Set timeouts deliberately, from the dependency's normal latency (a bit above its p99) and the caller's own budget. If the page must render in 2 s, a sidebar call can't have 5. Pass `CancellationToken`s through so that when the caller gives up, the work below it stops too.\n\nA timeout is also information. It doesn't mean the operation failed, only that you don't know, which is why retried writes need idempotency keys."
+        },
+        {
+          "heading": "Retries, with backoff and jitter",
+          "text": "Retries smooth over blips like a dropped connection or a pod restarting, but they add load, so use them carefully:\n- Retry only **transient** failures: timeouts, 503, 429 (honouring `Retry-After`). Never a 400.\n- Retry only **idempotent** operations, or writes protected by an idempotency key.\n- Keep attempts low (2-3), and retry at **one layer**. If three layers each retry three times, one failing call becomes 27.\n- Wait longer each time (**exponential backoff**) and add randomness (**jitter**). Without jitter, every client that failed at the same moment retries at the same moment, in synchronised waves."
+        },
+        {
+          "heading": "Circuit breakers: stop hammering a failing dependency",
+          "text": "A circuit breaker watches calls to one dependency. While things are healthy it's **closed** and calls pass through. When failures or timeouts cross a threshold (say half the calls in 30 seconds), it **opens**: for a break duration every call fails immediately, without touching the dependency. That frees the caller's threads at once and gives the struggling service room to recover instead of being buried in retries. After the break it goes **half-open** and lets a trial call through. If that succeeds it closes, otherwise it opens again.\n\nIn .NET 8+, `Microsoft.Extensions.Http.Resilience` (built on Polly) configures the whole stack per client:\n\n```csharp\nbuilder.Services.AddHttpClient<RecommendationsClient>(c => c.BaseAddress = new Uri(\"https://recs\"))\n    .AddResilienceHandler(\"recs\", pipeline =>\n    {\n        pipeline.AddTimeout(TimeSpan.FromSeconds(2));            // the whole call, retries included\n        pipeline.AddRetry(new HttpRetryStrategyOptions\n        {\n            MaxRetryAttempts = 2,\n            BackoffType = DelayBackoffType.Exponential,\n            UseJitter = true,\n        });\n        pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions\n        {\n            FailureRatio = 0.5,\n            SamplingDuration = TimeSpan.FromSeconds(30),\n            BreakDuration = TimeSpan.FromSeconds(15),\n        });\n        pipeline.AddTimeout(TimeSpan.FromMilliseconds(800));     // each attempt\n    });\n```\n\n`AddStandardResilienceHandler()` gives sensible defaults for all of these in one line."
+        },
+        {
+          "heading": "Bulkheads and graceful degradation",
+          "text": "Ships are split into watertight compartments so one breach doesn't sink the ship. A **bulkhead** does the same for resources: each dependency gets its own limited pool (a connection limit, a concurrency limiter), so a slow Recommendations service can use up *its* pool but never the connections Catalog needs.\n\nFinally, decide what the page does without the dependency. Recommendations in a sidebar are optional: show cached ones, or none. **Graceful degradation** turns \"the site is down\" into \"the sidebar is a bit stale\". Not everything can degrade (you can't take a payment without the payment service), so knowing which calls are optional is part of the design."
+        }
+      ],
+      "diagram": {
+        "nodes": [
+          {
+            "id": "user",
+            "label": "Shopper",
+            "x": 0,
+            "y": 1,
+            "kind": "client"
+          },
+          {
+            "id": "api",
+            "label": "Product page API",
+            "x": 1,
+            "y": 1
+          },
+          {
+            "id": "cache",
+            "label": "Cached recs",
+            "x": 1,
+            "y": 0,
+            "kind": "store"
+          },
+          {
+            "id": "breaker",
+            "label": "Circuit breaker",
+            "x": 2,
+            "y": 0
+          },
+          {
+            "id": "recs",
+            "label": "Recommendations",
+            "x": 3,
+            "y": 0
+          },
+          {
+            "id": "recsdb",
+            "label": "Recs DB",
+            "x": 4,
+            "y": 0,
+            "kind": "store"
+          },
+          {
+            "id": "catalog",
+            "label": "Catalog (own bulkhead)",
+            "x": 3,
+            "y": 2
+          }
+        ],
+        "edges": [
+          {
+            "from": "user",
+            "to": "api",
+            "label": "GET /product"
+          },
+          {
+            "from": "api",
+            "to": "catalog",
+            "label": "product data"
+          },
+          {
+            "from": "api",
+            "to": "breaker",
+            "label": "sidebar"
+          },
+          {
+            "from": "breaker",
+            "to": "recs",
+            "label": "if closed"
+          },
+          {
+            "from": "recs",
+            "to": "recsdb",
+            "label": "query"
+          },
+          {
+            "from": "api",
+            "to": "cache",
+            "label": "fallback"
+          }
+        ],
+        "steps": [
+          {
+            "caption": "Normally the page calls Catalog for the product and Recommendations for the sidebar, through a circuit breaker that is **closed** (letting calls through).",
+            "highlight": [
+              "user",
+              "api",
+              "catalog",
+              "breaker",
+              "recs",
+              "user>api",
+              "api>catalog",
+              "api>breaker",
+              "breaker>recs"
+            ]
+          },
+          {
+            "caption": "The Recs DB slows to 9 s per query. With a 100 s timeout, every page view now holds a thread and a connection for as long as Recommendations takes.",
+            "highlight": [
+              "api",
+              "breaker",
+              "recs",
+              "recsdb",
+              "api>breaker",
+              "breaker>recs",
+              "recs>recsdb"
+            ],
+            "bad": true
+          },
+          {
+            "caption": "Immediate retries turn each slow call into several, adding load to the service that is already struggling: a **retry storm**. Soon the API's pools are empty and even Catalog requests fail.",
+            "highlight": [
+              "api",
+              "catalog",
+              "recs",
+              "recsdb",
+              "api>breaker",
+              "breaker>recs",
+              "api>catalog"
+            ],
+            "bad": true
+          },
+          {
+            "caption": "Defence one: a short **timeout** and at most two retries with **exponential backoff and jitter**. Each call gives up quickly, and retries are spread out instead of arriving in waves.",
+            "highlight": [
+              "api",
+              "breaker",
+              "api>breaker"
+            ]
+          },
+          {
+            "caption": "Defence two: after enough failures the breaker **opens**. Calls fail instantly without touching Recommendations, which gets room to recover.",
+            "highlight": [
+              "breaker",
+              "recs",
+              "recsdb"
+            ]
+          },
+          {
+            "caption": "Defence three: the page **degrades gracefully** with cached recommendations, and Catalog, behind its own **bulkhead**, never noticed the trouble.",
+            "highlight": [
+              "user",
+              "api",
+              "cache",
+              "catalog",
+              "user>api",
+              "api>cache",
+              "api>catalog"
+            ]
+          },
+          {
+            "caption": "After the break duration the breaker goes **half-open** and lets one trial call through. If it succeeds, the breaker closes and normal service resumes.",
+            "highlight": [
+              "breaker",
+              "recs",
+              "recsdb",
+              "breaker>recs",
+              "recs>recsdb"
+            ]
+          }
+        ],
+        "after": 1
+      },
+      "checks": [
+        "design-microservices-0024"
+      ],
+      "questions": [
+        "design-microservices-0010",
+        "design-microservices-0011",
+        "design-microservices-0012",
+        "design-microservices-0013",
+        "design-microservices-0014",
+        "design-system-design-0006",
+        "design-system-design-0007"
+      ]
+    }
+  ]
+}

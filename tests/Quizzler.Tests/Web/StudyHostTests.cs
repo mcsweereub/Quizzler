@@ -222,6 +222,89 @@ public sealed class StudyHostTests : IDisposable
     }
 
     [Fact]
+    public void Practice_asks_every_question_in_the_chosen_topics_and_offers_to_go_again()
+    {
+        var host = Host(Concept("t-0001"), Concept("t-0002"), Concept("t-0003") with { Topic = "sql/joins" });
+        var linq = new FilterDto("mixed", [], ["csharp/test"]);
+
+        var plan = host.Plan(linq, "practice");
+        Assert.Equal(2, plan.Total);
+        Assert.Equal(2, plan.New); // no daily limit in practice
+        var category = Assert.Single(plan.Categories, c => c.Key == "dotnet");
+        Assert.Equal(2, Assert.Single(category.Topics).Total);
+        Assert.Contains(plan.Categories, c => c.Key == "data"); // every topic is listed, whatever's picked
+
+        var state = host.Start(linq, mode: "practice", shuffle: true);
+        Assert.Equal("practice", state.Session!.Mode);
+        Assert.Equal(1, state.Session.Remaining);
+        Assert.StartsWith("style=mixed", _db.GetSetting(StudyHost.PracticeFilterKey));
+        Assert.EndsWith(";order=shuffle", _db.GetSetting(StudyHost.PracticeFilterKey));
+
+        for (var i = 0; i < 2; i++)
+        {
+            var q = state.Question!;
+            Assert.Equal("csharp/test", q.Topic);
+            host.Choose(q.Id, q.Options!.ToList().IndexOf("sealed"));
+            state = host.Complete(q.Id, "next");
+        }
+
+        Assert.Equal("finished", state.Phase);
+        Assert.Equal("practice", state.Finished!.Mode);
+        Assert.Equal(["csharp/test"], state.Finished.Again!.Topics);
+        Assert.True(state.Finished.Shuffle);
+
+        host.End();
+        var home = host.GetState().Home!;
+        Assert.Equal(["csharp/test"], home.SavedPractice!.Topics);
+        Assert.True(home.PracticeShuffle);
+    }
+
+    [Fact]
+    public void A_practice_miss_comes_back_and_an_early_right_answer_keeps_its_schedule()
+    {
+        var host = Host(Concept("t-0001"), Concept("t-0002"));
+        var everything = new FilterDto("mixed", []);
+
+        // Learn t-0001 today so it's not due: practising it again is early.
+        var state = host.Start(everything, mode: "practice");
+        var first = state.Question!;
+        host.Choose(first.Id, (first.Options!.ToList().IndexOf("sealed") + 1) % 4);
+        state = host.Complete(first.Id, "next");
+        Assert.True(state.LastCompleted!.Requeued);
+        Assert.Equal(1, state.Session!.Remaining); // the other question, then the miss again
+
+        var second = state.Question!;
+        host.Choose(second.Id, second.Options!.ToList().IndexOf("sealed"));
+        state = host.Complete(second.Id, "next");
+        Assert.False(state.LastCompleted!.Early); // it was new
+
+        host.End();
+        state = host.Start(everything, mode: "practice");
+        var learned = state.Question!;
+        while (learned.Id != second.Id)
+        {
+            host.Choose(learned.Id, learned.Options?.ToList().IndexOf("sealed") ?? 0);
+            state = host.Complete(learned.Id, "next");
+            learned = state.Question!;
+        }
+        Assert.Equal("typed", learned.Mode);
+        host.SubmitTyped(learned.Id, "sealed");
+        state = host.Complete(learned.Id, "next");
+        Assert.True(state.LastCompleted!.Early);
+    }
+
+    [Fact]
+    public void An_empty_practice_choice_stays_home_and_says_why()
+    {
+        var host = Host(Concept("t-0001"));
+
+        var state = host.Start(new FilterDto("mixed", [], ["git/basics"]), mode: "practice");
+
+        Assert.Equal("home", state.Phase);
+        Assert.Contains("no questions", state.Home!.Message);
+    }
+
+    [Fact]
     public void Learn_more_goes_past_the_daily_new_limit_as_often_as_wanted()
     {
         _db.SaveStudySettings(new StudySettings { NewPerDay = 1 });

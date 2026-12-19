@@ -1,0 +1,263 @@
+{
+  "$schema": "../../schema/questions.schema.json",
+  "questions": [
+    {
+      "id": "dotnet-modern-0001",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 1,
+      "tags": ["dotnet", "release-cadence", "lts"],
+      "prompt": "Which .NET releases get Long Term Support (LTS): odd-numbered or even-numbered ones?",
+      "answer": "Even-numbered",
+      "accepted": ["even", "even-numbered releases", "even numbered"],
+      "distractors": ["Odd-numbered", "Every release", "Only releases with a .1 minor version"],
+      "explanation": "A new major .NET ships every November. Even-numbered releases (.NET 8, .NET 10) are LTS with 3 years of support; odd-numbered ones (.NET 9) are Standard Term Support, extended from 18 to 24 months starting with .NET 9. Production teams often stay on LTS to upgrade less often."
+    },
+    {
+      "id": "dotnet-modern-0002",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 2,
+      "tags": ["csharp-12", "primary-constructors"],
+      "prompt": "Which C# 12 feature lets any class declare constructor parameters on the type itself, as in `class OrderService(IClock clock) { ... }`?",
+      "answer": "Primary constructors",
+      "accepted": ["primary constructor"],
+      "distractors": ["Records", "Required members", "Init-only setters"],
+      "explanation": "C# 12 extended primary constructors from records to all classes and structs, removing the field-plus-constructor boilerplate for injected dependencies. Unlike in a record, the parameters don't become public properties: they're just in scope for the whole class body."
+    },
+    {
+      "id": "dotnet-modern-0003",
+      "type": "predict-output",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["csharp-12", "primary-constructors", "captured-parameters"],
+      "prompt": "What does this print?",
+      "code": "var c = new Counter(5);\nc.Increment();\nc.Increment();\nConsole.WriteLine(c.Value);\n\nclass Counter(int start)\n{\n    public int Value => start;\n    public void Increment() => start++;\n}",
+      "answer": "7",
+      "distractors": ["5", "Compile error", "6"],
+      "explanation": "A class's primary constructor parameter that's used in members is captured as a hidden mutable field, so `start++` really changes it. It isn't `readonly`; if you want that guarantee, assign it to an explicit `private readonly` field (a common style rule for injected services)."
+    },
+    {
+      "id": "dotnet-modern-0004",
+      "type": "predict-output",
+      "topic": "dotnet/modern",
+      "difficulty": 2,
+      "tags": ["csharp-12", "collection-expressions", "spread"],
+      "prompt": "What does this print?",
+      "code": "int[] a = [1, 2];\nList<int> b = [3];\nint[] all = [..a, 0, ..b];\nConsole.WriteLine(string.Join(\",\", all));\nConsole.WriteLine(all.Length);",
+      "answer": "1,2,0,3\n4",
+      "distractors": ["1,2,3,0\n4", "Compile error", "1,2,0,3\n3"],
+      "explanation": "C# 12 collection expressions use `[...]` for arrays, lists and spans alike, and `..x` spreads another collection's elements in place, in the order written. Mixing an array and a `List<int>` is fine: the target type (`int[]`) decides what gets built."
+    },
+    {
+      "id": "dotnet-modern-0005",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-8", "frozen-collections", "performance"],
+      "prompt": "Which .NET 8 dictionary type in `System.Collections.Frozen` is optimised for fast lookups on data that never changes after it's created, at the cost of slower creation?",
+      "answer": "FrozenDictionary",
+      "accepted": ["FrozenDictionary<TKey, TValue>", "FrozenDictionary<TKey,TValue>"],
+      "distractors": ["ImmutableDictionary", "ReadOnlyDictionary", "ConcurrentDictionary"],
+      "explanation": "`ToFrozenDictionary()` spends extra time analysing the keys up front to build a lookup that's faster than `Dictionary` for reads. `ImmutableDictionary` is built for cheap modified copies (it's a tree, so lookups are slower), and `ReadOnlyDictionary` is just a read-only view over a normal dictionary."
+    },
+    {
+      "id": "dotnet-modern-0006",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-8", "frozen-collections", "trade-offs"],
+      "prompt": "When would `FrozenDictionary` be the wrong choice over a normal `Dictionary`?",
+      "answer": "When the data changes, or the dictionary is built often or used only briefly: creating one is much more expensive, so it only pays off for long-lived, read-heavy lookups built once (e.g. configuration or lookup tables loaded at startup).",
+      "distractors": [
+        "When the keys are strings: frozen collections only support integer keys.",
+        "When it's read from several threads at once: frozen collections aren't safe for concurrent reads.",
+        "Never: it's faster than Dictionary both to build and to read."
+      ],
+      "recall": "self",
+      "explanation": "Freezing trades creation cost for lookup speed, so the trade only wins if the dictionary is read many times over its life. Because it's immutable, it is safe to read from any number of threads, which makes it a good fit for singleton caches of static data."
+    },
+    {
+      "id": "dotnet-modern-0007",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-8", "dependency-injection", "keyed-services"],
+      "prompt": ".NET 8 added keyed services (`AddKeyedSingleton<IStorage, BlobStorage>(\"blob\")`). Which attribute on a constructor parameter asks for the implementation registered under a given key?",
+      "answer": "FromKeyedServices",
+      "accepted": ["[FromKeyedServices]", "FromKeyedServicesAttribute", "[FromKeyedServices(\"blob\")]"],
+      "distractors": ["FromServices", "ServiceKey", "Inject"],
+      "explanation": "`[FromKeyedServices(\"blob\")] IStorage storage` resolves the registration with that key, replacing hand-written factories or `IEnumerable<T>` filtering. `[ServiceKey]` is different: it injects the key itself into a keyed service, and `[FromServices]` binds an ordinary service in an action or endpoint."
+    },
+    {
+      "id": "dotnet-modern-0008",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["aspnetcore-8", "error-handling"],
+      "prompt": "Which ASP.NET Core 8 interface do you implement to handle unhandled exceptions in a class registered with `AddExceptionHandler<T>()`, returning `true` when it has written the response?",
+      "answer": "IExceptionHandler",
+      "distractors": ["IExceptionFilter", "IMiddleware", "IProblemDetailsService"],
+      "explanation": "`IExceptionHandler.TryHandleAsync` plugs into the `UseExceptionHandler()` middleware, and several handlers can be chained (e.g. one for validation errors, one fallback). `IExceptionFilter` is the older MVC-only filter, so it doesn't see exceptions from minimal APIs or other middleware."
+    },
+    {
+      "id": "dotnet-modern-0009",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 4,
+      "tags": ["native-aot", "trade-offs", "aspnetcore-8"],
+      "prompt": "What do you gain, and what do you give up, by publishing an ASP.NET Core app with Native AOT?",
+      "answer": "Gain: much faster startup, lower memory use and a single self-contained native binary with no JIT (good for containers, serverless and scale-to-zero). Give up: unrestricted reflection and runtime code generation, so no MVC controllers, limited EF Core and only trim/AOT-compatible libraries; you also build once per OS and CPU architecture, and peak throughput can be a little lower than JIT with tiered PGO.",
+      "distractors": [
+        "Gain: higher peak throughput in every workload; give up: nothing, because the JIT is kept as a fallback for anything AOT can't compile.",
+        "Gain: one binary that runs on any operating system; give up: dependency injection, which needs the JIT.",
+        "Gain: smaller source code; give up: async/await, which only works with the JIT."
+      ],
+      "recall": "self",
+      "explanation": "Native AOT moves compilation to build time, which is why startup and memory improve and why anything that discovers or generates code at runtime breaks. .NET 8 made minimal APIs, gRPC and the `webapiaot` template AOT-friendly using source generators (e.g. for JSON and request delegates)."
+    },
+    {
+      "id": "dotnet-modern-0010",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-9", "caching", "hybridcache"],
+      "prompt": "Which .NET 9 caching library combines an in-process memory cache with an optional distributed cache (such as Redis) behind one API, and protects against cache stampedes?",
+      "answer": "HybridCache",
+      "accepted": ["Microsoft.Extensions.Caching.Hybrid"],
+      "distractors": ["IMemoryCache", "IDistributedCache", "Output caching"],
+      "explanation": "`HybridCache.GetOrCreateAsync` checks the local (L1) cache, then the distributed (L2) cache, and only then runs your factory, also handling serialisation for L2. `IMemoryCache` is local only and `IDistributedCache` stores raw bytes with no local layer; output caching caches whole HTTP responses."
+    },
+    {
+      "id": "dotnet-modern-0011",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 4,
+      "tags": ["dotnet-9", "caching", "cache-stampede"],
+      "prompt": "Under load, a popular cache entry expires. What problem does `HybridCache.GetOrCreateAsync` solve here that `IMemoryCache.GetOrCreateAsync` doesn't?",
+      "answer": "Cache stampede: concurrent requests for the same missing key wait for a single factory call, instead of every request running the expensive query at once.",
+      "distractors": [
+        "Expiry: IMemoryCache entries never expire, so they can't be refreshed.",
+        "Thread safety: IMemoryCache throws if two threads use it at the same time.",
+        "Size: IMemoryCache can only store strings, so objects must be serialised."
+      ],
+      "recall": "self",
+      "explanation": "`IMemoryCache.GetOrCreateAsync` doesn't lock, so N simultaneous misses run the factory N times and can hammer the database right when the entry expires. HybridCache coalesces them per key. Without it you'd add your own per-key `SemaphoreSlim` or `Lazy<Task<T>>`."
+    },
+    {
+      "id": "dotnet-modern-0012",
+      "type": "predict-output",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-9", "linq", "index"],
+      "prompt": "`Index()` is new in .NET 9. What does this print?",
+      "code": "string[] names = [\"Ann\", \"Bo\", \"Cy\"];\nforeach (var (i, name) in names.Index().Skip(1))\n    Console.WriteLine($\"{i}:{name}\");",
+      "answer": "1:Bo\n2:Cy",
+      "distractors": ["0:Bo\n1:Cy", "1:Ann\n2:Bo", "Compile error"],
+      "explanation": "`Index()` pairs each element with its position as `(int Index, T Item)` when it's enumerated, so applying `Skip(1)` afterwards keeps the original positions. Put `Index()` after `Skip` instead and the numbering would restart at 0. It replaces the older `Select((x, i) => (i, x))`."
+    },
+    {
+      "id": "dotnet-modern-0013",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 2,
+      "tags": ["dotnet-9", "linq", "countby"],
+      "prompt": "Which .NET 9 LINQ method counts elements per key in one call, replacing `GroupBy(x => key).Select(g => (g.Key, g.Count()))`?",
+      "answer": "CountBy",
+      "distractors": ["GroupBy", "AggregateBy", "ToLookup"],
+      "explanation": "`CountBy(keySelector)` returns key/count pairs without building a group (and its list of elements) per key, so it's simpler and allocates less. `AggregateBy` is its sibling for any other per-key accumulation, such as sums."
+    },
+    {
+      "id": "dotnet-modern-0014",
+      "type": "predict-output",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-9", "csharp-13", "lock", "threading"],
+      "prompt": "`System.Threading.Lock` is new in .NET 9. What does this print?",
+      "code": "var gate = new Lock();\nConsole.WriteLine(gate.IsHeldByCurrentThread);\nlock (gate)\n{\n    Console.WriteLine(gate.IsHeldByCurrentThread);\n}\nConsole.WriteLine(gate.IsHeldByCurrentThread);",
+      "answer": "False\nTrue\nFalse",
+      "distractors": ["False\nFalse\nFalse", "True\nTrue\nTrue", "Compile error"],
+      "explanation": "C# 13 recognises the `Lock` type: `lock (gate)` compiles to `gate.EnterScope()` instead of `Monitor.Enter`, so the `Lock` itself is held inside the block. If it still used `Monitor` (as for any other object), `IsHeldByCurrentThread` would stay `False`. A dedicated `Lock` is clearer and slightly faster than locking on a plain `object`."
+    },
+    {
+      "id": "dotnet-modern-0015",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-9", "guid", "databases"],
+      "prompt": "Which .NET 9 method creates a GUID that starts with a timestamp, so new ids sort roughly by creation time and insert at the end of a database index?",
+      "answer": "Guid.CreateVersion7",
+      "accepted": ["CreateVersion7", "Guid.CreateVersion7()"],
+      "distractors": ["Guid.NewGuid", "NEWSEQUENTIALID()", "Environment.TickCount64"],
+      "explanation": "`Guid.CreateVersion7()` implements UUIDv7 (RFC 9562): 48 bits of Unix milliseconds followed by random bits. `Guid.NewGuid()` makes a fully random version 4 GUID, and `NEWSEQUENTIALID()` is SQL Server-only and generated by the database, not the app."
+    },
+    {
+      "id": "dotnet-modern-0016",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 4,
+      "tags": ["guid", "primary-keys", "trade-offs", "databases"],
+      "prompt": "Compare auto-increment integers, random (v4) GUIDs and time-ordered (v7) GUIDs as primary keys. What's the trade-off?",
+      "answer": "Integers: small and ordered (fast, compact indexes), but the database must issue them and they leak counts and are guessable. Random v4 GUIDs: can be generated anywhere before saving (distributed systems, offline clients, merging data), but take 16 bytes and random inserts fragment a clustered index. v7 GUIDs keep app-side generation while inserting in order, but reveal when each row was created.",
+      "distractors": [
+        "Integers are always best: GUIDs can collide in practice, so they're unsafe as keys.",
+        "Random v4 GUIDs are best for index performance because spreading inserts randomly avoids contention on the last page, and v7 GUIDs fragment the index.",
+        "There is no real difference: databases store all three in the same 8 bytes."
+      ],
+      "recall": "self",
+      "explanation": "Insert order matters because a clustered index keeps rows sorted by key: appending is cheap, inserting into the middle splits pages. v7 GUIDs were designed to get the benefits of GUIDs without the index cost. If exposing the creation time is a problem, use a separate random public id."
+    },
+    {
+      "id": "dotnet-modern-0017",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 2,
+      "tags": ["aspnetcore-9", "openapi"],
+      "prompt": "In .NET 9 web API templates, which pair of calls generates the OpenAPI document with Microsoft's built-in package, replacing Swashbuckle?",
+      "answer": "AddOpenApi and MapOpenApi",
+      "accepted": ["AddOpenApi/MapOpenApi", "AddOpenApi() and MapOpenApi()", "AddOpenApi, MapOpenApi"],
+      "distractors": ["AddSwaggerGen and UseSwagger", "AddEndpointsApiExplorer and UseSwaggerUI", "AddControllers and MapControllers"],
+      "explanation": "`builder.Services.AddOpenApi()` plus `app.MapOpenApi()` (from Microsoft.AspNetCore.OpenApi) serve the document at `/openapi/v1.json`, and it can be generated at build time. The templates no longer include a UI, so you add Swagger UI or Scalar separately if you want one. `AddSwaggerGen`/`UseSwagger` are Swashbuckle's calls, which .NET 9 templates dropped."
+    },
+    {
+      "id": "dotnet-modern-0018",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-aspire", "local-development", "distributed-apps"],
+      "prompt": "What is .NET Aspire, introduced alongside .NET 8, mainly for?",
+      "answer": "Building and running multi-service (cloud-native) apps: an AppHost project starts your services and their dependencies (databases, Redis, queues) together in local development, wires up connection strings and service discovery, and shows logs, traces and metrics in one dashboard.",
+      "distractors": [
+        "Compiling ASP.NET Core apps ahead of time into native executables.",
+        "Replacing Kubernetes as the production container orchestrator.",
+        "Building cross-platform desktop UIs from one codebase."
+      ],
+      "recall": "self",
+      "explanation": "Aspire describes the whole app in C# (`builder.AddProject<...>()`, `AddRedis()`) and adds opinionated defaults for OpenTelemetry, health checks and resilience through a ServiceDefaults project. It can also produce deployment manifests, but it isn't a production orchestrator; it hands off to Azure Container Apps, Kubernetes and others."
+    },
+    {
+      "id": "dotnet-modern-0019",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["dotnet-9", "async", "tasks"],
+      "prompt": "Which .NET 9 method lets you `await foreach` over a set of tasks in the order they complete?",
+      "answer": "Task.WhenEach",
+      "accepted": ["WhenEach", "Task.WhenEach()"],
+      "distractors": ["Task.WhenAll", "Task.WhenAny", "Parallel.ForEachAsync"],
+      "explanation": "`await foreach (var t in Task.WhenEach(tasks))` yields each task as soon as it finishes, so you can process results as they arrive. Before .NET 9 this meant a `WhenAny` loop that removed finished tasks from a list, which is O(n²). `WhenAll` waits for every task before returning anything."
+    },
+    {
+      "id": "dotnet-modern-0020",
+      "type": "concept",
+      "topic": "dotnet/modern",
+      "difficulty": 3,
+      "tags": ["aspnetcore", "rate-limiting", "middleware"],
+      "prompt": "Which built-in ASP.NET Core middleware, registered with `AddRateLimiter` and `UseRateLimiter`, limits requests using fixed window, sliding window, token bucket or concurrency policies?",
+      "answer": "Rate limiting middleware",
+      "accepted": ["rate limiter", "rate limiting", "RateLimiter", "Microsoft.AspNetCore.RateLimiting"],
+      "distractors": ["Request timeouts middleware", "Output caching middleware", "Response compression middleware"],
+      "explanation": "Added in .NET 7 (`Microsoft.AspNetCore.RateLimiting`), policies are attached per endpoint with `RequireRateLimiting(\"name\")`, and rejected requests get a 503 by default (set `RejectionStatusCode = 429` for the conventional \"Too Many Requests\"). With several instances each one limits separately, so global limits still belong in a gateway or a shared store."
+    }
+  ]
+}

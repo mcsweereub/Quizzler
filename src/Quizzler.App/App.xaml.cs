@@ -152,6 +152,7 @@ public partial class App : Application, ITrayHost, ISettingsHost
     public void ChooseSession() => ShowQuiz(choose: true);
 
     private const string SessionFilterKey = "session_filter";
+    private const string PracticeFilterKey = "practice_filter";
 
     private void ShowQuiz(bool choose)
     {
@@ -181,6 +182,10 @@ public partial class App : Application, ITrayHost, ISettingsHost
             // The tray's quick start is always "everything due"; the picker starts from the last choice.
             Filter = choose ? SessionFilter.Parse(_db.GetSetting(SessionFilterKey)) : SessionFilter.Everything,
             FilterChosen = f => _db.SetOrDeleteSetting(SessionFilterKey, f.IsEverything ? null : f.Serialize()),
+            // Shared with the hub: a serialised filter, plus ";order=shuffle" when shuffled.
+            PracticeFilter = SessionFilter.Parse(_db.GetSetting(PracticeFilterKey)),
+            PracticeShuffle = _db.GetSetting(PracticeFilterKey)?.Split(';').Any(p => p.Trim() == "order=shuffle") == true,
+            PracticeChosen = (f, shuffle) => _db.SetSetting(PracticeFilterKey, f.Serialize() + (shuffle ? ";order=shuffle" : "")),
             OpenSettings = OpenSettings,
             OpenStats = OpenStats,
             GetApiKey = keys.GetKey,

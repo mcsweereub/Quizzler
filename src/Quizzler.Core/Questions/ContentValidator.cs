@@ -86,6 +86,10 @@ public static partial class ContentValidator
             {
                 ValidateExercise(q, Issue);
             }
+            else if (q.IsScenario)
+            {
+                ValidateScenario(q, Issue);
+            }
             else
             {
                 if (q.Language is not null || q.Starter is not null || q.Tests.Count > 0 || q.Helpers is not null)
@@ -108,6 +112,9 @@ public static partial class ContentValidator
             if (q.Distractors.Count != q.Distractors.Distinct().Count())
                 Issue("Distractors must be unique.");
 
+            if (!q.IsScenario && (q.Passage is not null || q.Rubric.Count > 0))
+                Issue("'passage' and 'rubric' are only for scenario questions.");
+
             if (q.Type == QuestionType.Concept
                 && q.EffectiveRecall == RecallGrading.Exact
                 && q.Answer.Length > MaxExactConceptAnswerLength)
@@ -118,6 +125,111 @@ public static partial class ContentValidator
         }
 
         return issues;
+    }
+
+    public const int MinRubric = 2;
+    public const int MaxRubric = 6;
+    public const int MinPassageLength = 150;
+    public const int MaxRubricPoint = 200;
+
+    private static void ValidateScenario(Question q, Action<string> issue)
+    {
+        if (q.Distractors.Count > 0) issue("scenario questions have no distractors (they're answered in writing).");
+        if (q.Accepted.Count > 0) issue("scenario questions don't use 'accepted': they're graded against the rubric.");
+        if (q.Recall is not null) issue("scenario questions don't use 'recall'.");
+        if (q.Language is not null || q.Starter is not null || q.Tests.Count > 0 || q.Helpers is not null)
+            issue("'language', 'starter', 'helpers' and 'tests' are only for write-code exercises.");
+        if (string.IsNullOrWhiteSpace(q.Passage) || q.Passage.Trim().Length < MinPassageLength)
+            issue($"scenario questions need a 'passage' to analyse (at least {MinPassageLength} characters).");
+        if (q.Rubric.Count is < MinRubric or > MaxRubric)
+            issue($"scenario questions need {MinRubric}-{MaxRubric} 'rubric' points (has {q.Rubric.Count}).");
+        if (q.Rubric.Any(string.IsNullOrWhiteSpace)) issue("Rubric points must not be blank.");
+        foreach (var point in q.Rubric.Where(p => p.Length > MaxRubricPoint))
+            issue($"Rubric point '{Shorten(point)}' is too long (keep each under {MaxRubricPoint} characters).");
+    }
+
+    [GeneratedRegex(@"^[a-z0-9]+(-[a-z0-9]+)*-l\d{2}$")]
+    private static partial Regex LessonIdPattern();
+
+    [GeneratedRegex(@"^[a-z0-9-]+$")]
+    private static partial Regex NodeIdPattern();
+
+    /// <summary>Lessons: ids, topics, sections, the diagram (nodes, edges, steps) and the questions they point to.</summary>
+    public static IReadOnlyList<ContentIssue> ValidateLessons(IReadOnlyList<LoadedLesson> lessons, IReadOnlyList<LoadedQuestion> questions)
+    {
+        var issues = new List<ContentIssue>();
+        var byId = questions.GroupBy(q => q.Question.Id).ToDictionary(g => g.Key, g => g.First().Question);
+
+        foreach (var group in lessons.GroupBy(l => l.Lesson.Id).Where(g => g.Count() > 1))
+            issues.Add(new(group.First().SourceFile, group.Key, $"Duplicate lesson id (appears {group.Count()} times)."));
+
+        foreach (var (l, file) in lessons)
+        {
+            void Issue(string message) => issues.Add(new(file, l.Id, message));
+
+            if (!LessonIdPattern().IsMatch(l.Id))
+                Issue($"Lesson id '{l.Id}' must look like 'design-microservices-l01' (lowercase words, dash, 'l' + 2 digits).");
+            if (!TopicPattern().IsMatch(l.Topic)) Issue($"Topic '{l.Topic}' must be a lowercase slash path.");
+            var expectedTopic = file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? file[..^5] : file;
+            if (l.Topic != expectedTopic) Issue($"Lesson topic '{l.Topic}' must match its file ('{expectedTopic}').");
+            if (string.IsNullOrWhiteSpace(l.Title)) Issue("Title is required.");
+            if (string.IsNullOrWhiteSpace(l.Summary)) Issue("Summary is required.");
+            if (l.Sections.Count < 2) Issue("A lesson needs at least 2 sections.");
+            foreach (var s in l.Sections.Where(s => string.IsNullOrWhiteSpace(s.Heading) || string.IsNullOrWhiteSpace(s.Text)))
+                Issue($"Every section needs a heading and text (bad section: '{Shorten(s.Heading)}').");
+
+            if (l.Diagram is { } d) ValidateDiagram(d, l.Sections.Count, Issue);
+            else Issue("A lesson needs a 'diagram' (the visual demonstration).");
+
+            if (l.Checks.Count == 0) Issue("A lesson needs at least one 'checks' question (a scenario question answered after reading).");
+            foreach (var id in l.Checks)
+            {
+                if (!byId.TryGetValue(id, out var q)) Issue($"Check '{id}' isn't a question in the content.");
+                else if (!q.IsScenario) Issue($"Check '{id}' must be a scenario question (written, graded by Claude).");
+                else if (q.Topic != l.Topic) Issue($"Check '{id}' is in topic '{q.Topic}', not the lesson's '{l.Topic}'.");
+            }
+            foreach (var id in l.Questions)
+            {
+                if (!byId.ContainsKey(id)) Issue($"Question '{id}' isn't in the content.");
+                if (l.Checks.Contains(id)) Issue($"'{id}' is a check; don't list it in 'questions' too.");
+            }
+            if (l.Questions.Count != l.Questions.Distinct().Count()) Issue("'questions' has duplicates.");
+        }
+        return issues;
+    }
+
+    private static void ValidateDiagram(LessonDiagram d, int sections, Action<string> issue)
+    {
+        if (d.Nodes.Count < 2) issue("The diagram needs at least 2 nodes.");
+        var ids = new HashSet<string>();
+        foreach (var n in d.Nodes)
+        {
+            if (!NodeIdPattern().IsMatch(n.Id)) issue($"Node id '{n.Id}' must be lowercase letters, digits and dashes.");
+            if (!ids.Add(n.Id)) issue($"Duplicate node id '{n.Id}'.");
+            if (string.IsNullOrWhiteSpace(n.Label)) issue($"Node '{n.Id}' needs a label.");
+            if (n.X is < 0 or > LessonDiagram.MaxX || n.Y is < 0 or > LessonDiagram.MaxY)
+                issue($"Node '{n.Id}' is at ({n.X}, {n.Y}); x must be 0-{LessonDiagram.MaxX} and y 0-{LessonDiagram.MaxY}.");
+        }
+        foreach (var group in d.Nodes.GroupBy(n => (n.X, n.Y)).Where(g => g.Count() > 1))
+            issue($"Nodes {string.Join(", ", group.Select(n => n.Id))} are in the same place ({group.Key.X}, {group.Key.Y}).");
+
+        var edges = new HashSet<string>();
+        foreach (var e in d.Edges)
+        {
+            if (!ids.Contains(e.From) || !ids.Contains(e.To)) issue($"Edge {e.From} → {e.To} uses a node that doesn't exist.");
+            if (e.From == e.To) issue($"Edge {e.From} → {e.To} goes nowhere.");
+            if (!edges.Add(e.Key)) issue($"Duplicate edge {e.Key}.");
+        }
+
+        if (d.Steps.Count < 2) issue("The diagram needs at least 2 steps (it's shown as a step-by-step demonstration).");
+        foreach (var (s, i) in d.Steps.Select((s, i) => (s, i + 1)))
+        {
+            if (string.IsNullOrWhiteSpace(s.Caption)) issue($"Diagram step {i} needs a caption.");
+            foreach (var h in s.Highlight.Where(h => !ids.Contains(h) && !edges.Contains(h)))
+                issue($"Diagram step {i} highlights '{h}', which isn't a node id or an edge ('from>to').");
+        }
+        if (d.After is { } after && (after < 1 || after > sections))
+            issue($"Diagram 'after' must be a section number from 1 to {sections}.");
     }
 
     private static void ValidateExercise(Question q, Action<string> issue)

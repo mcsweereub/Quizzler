@@ -4,19 +4,40 @@
   "title": "Quizzler question file",
   "type": "object",
   "additionalProperties": false,
-  "required": ["questions"],
+  "required": [
+    "questions"
+  ],
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
     "questions": {
       "type": "array",
-      "items": { "$ref": "#/$defs/question" }
+      "items": {
+        "$ref": "#/$defs/question"
+      }
+    },
+    "lessons": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/lesson"
+      },
+      "description": "Lessons for this topic: a long read with a step-by-step diagram, then written checks (scenario questions)."
     }
   },
   "$defs": {
     "question": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "type", "topic", "difficulty", "prompt", "answer", "explanation"],
+      "required": [
+        "id",
+        "type",
+        "topic",
+        "difficulty",
+        "prompt",
+        "answer",
+        "explanation"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -24,10 +45,20 @@
           "description": "Stable unique id, e.g. cs-async-0007. Never change once published."
         },
         "type": {
-          "enum": ["concept", "predict-output", "pick-the-code", "predict-result", "write-code"]
+          "enum": [
+            "concept",
+            "predict-output",
+            "pick-the-code",
+            "predict-result",
+            "write-code",
+            "scenario"
+          ]
         },
         "language": {
-          "enum": ["csharp", "sql"],
+          "enum": [
+            "csharp",
+            "sql"
+          ],
           "description": "write-code only: the language the user writes in."
         },
         "starter": {
@@ -44,11 +75,23 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["call", "expect"],
+            "required": [
+              "call",
+              "expect"
+            ],
             "properties": {
-              "call": { "type": "string", "description": "C# expression evaluated inside the Solution class, e.g. TwoSum(new[] { 2, 7 }, 9). Or statements ending in return." },
-              "expect": { "type": "string", "description": "C# expression for the expected value, e.g. new[] { 0, 1 }." },
-              "unordered": { "type": "boolean", "description": "The result is a collection whose order doesn't matter." }
+              "call": {
+                "type": "string",
+                "description": "C# expression evaluated inside the Solution class, e.g. TwoSum(new[] { 2, 7 }, 9). Or statements ending in return."
+              },
+              "expect": {
+                "type": "string",
+                "description": "C# expression for the expected value, e.g. new[] { 0, 1 }."
+              },
+              "unordered": {
+                "type": "boolean",
+                "description": "The result is a collection whose order doesn't matter."
+              }
             }
           }
         },
@@ -57,13 +100,23 @@
           "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*$",
           "description": "Slash path, e.g. csharp/async"
         },
-        "difficulty": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
         "tags": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^[a-z0-9#.+-]+$" },
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9#.+-]+$"
+          },
           "uniqueItems": true
         },
-        "prompt": { "type": "string", "minLength": 1 },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
         "code": {
           "type": "string",
           "description": "predict-output: C# top-level statements. predict-result: the SQL query (SQLite dialect). Required for both."
@@ -73,55 +126,346 @@
           "description": "predict-result and SQL write-code: SQL (SQLite) that creates and fills the tables, shown to the user as grids."
         },
         "expect": {
-          "enum": ["rows", "row-count", "table-access"],
+          "enum": [
+            "rows",
+            "row-count",
+            "table-access"
+          ],
           "description": "predict-result only: the result rows (default; one per line, values comma-separated), the number of rows, or how a table is read according to the query plan (Full table scan, Full index scan, Covering index scan, Index seek, Covering index seek, Primary key seek)."
         },
         "planTable": {
           "type": "string",
           "description": "table-access only: the table the question is about, as named in the plan (its alias if aliased). Needed when the query reads several tables."
         },
-        "answer": { "type": "string", "minLength": 1, "description": "The correct answer. write-code: the reference solution (C# code, or the SQL query whose result the user must match)." },
+        "answer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The correct answer. write-code: the reference solution (C# code, or the SQL query whose result the user must match)."
+        },
         "accepted": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "description": "Other typed answers accepted as correct in recall mode."
         },
         "distractors": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "minItems": 2,
           "maxItems": 5,
           "uniqueItems": true
         },
-        "explanation": { "type": "string", "minLength": 1 },
+        "explanation": {
+          "type": "string",
+          "minLength": 1
+        },
         "recall": {
-          "enum": ["exact", "self"],
+          "enum": [
+            "exact",
+            "self"
+          ],
           "description": "How typed answers are graded. Defaults: exact for concept/predict-output, self for pick-the-code."
+        },
+        "passage": {
+          "type": "string",
+          "description": "scenario only: the paragraph(s) to analyse (markdown, at least 150 characters)."
+        },
+        "rubric": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "description": "scenario only: the key points a good answer makes. Claude marks each covered or missed."
         }
       },
       "allOf": [
         {
-          "if": { "properties": { "type": { "const": "predict-output" } } },
-          "then": { "required": ["code"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "predict-output"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "code"
+            ]
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "predict-result" } } },
-          "then": { "required": ["code", "setup"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "predict-result"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "code",
+              "setup"
+            ]
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "write-code" } } },
-          "then": { "required": ["language"] },
-          "else": { "required": ["distractors"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "write-code"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "language"
+            ]
+          },
+          "else": {
+            "required": [
+              "distractors"
+            ]
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "write-code" }, "language": { "const": "csharp" } } },
-          "then": { "required": ["tests"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "write-code"
+              },
+              "language": {
+                "const": "csharp"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "tests"
+            ]
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "write-code" }, "language": { "const": "sql" } } },
-          "then": { "required": ["setup"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "write-code"
+              },
+              "language": {
+                "const": "sql"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "setup"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "scenario"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "passage",
+              "rubric"
+            ]
+          }
         }
       ]
+    },
+    "lesson": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "topic",
+        "title",
+        "summary",
+        "minutes",
+        "sections",
+        "diagram",
+        "checks",
+        "questions"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-ld{2}$",
+          "description": "Stable id, e.g. design-microservices-l01."
+        },
+        "topic": {
+          "type": "string",
+          "description": "Same as the file, e.g. design/microservices."
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "heading",
+              "text"
+            ],
+            "properties": {
+              "heading": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "description": "Markdown: paragraphs, - lists, `code`, **bold**, ``` fences."
+              }
+            }
+          }
+        },
+        "diagram": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "nodes",
+            "edges",
+            "steps"
+          ],
+          "properties": {
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "label",
+                  "x",
+                  "y"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]+$"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4
+                  },
+                  "kind": {
+                    "enum": [
+                      "service",
+                      "store",
+                      "queue",
+                      "client",
+                      "note"
+                    ]
+                  }
+                }
+              }
+            },
+            "edges": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "dashed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "caption",
+                  "highlight"
+                ],
+                "properties": {
+                  "caption": {
+                    "type": "string"
+                  },
+                  "highlight": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Node ids and edges as from>to."
+                  },
+                  "bad": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "after": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Show the diagram after this section (default 1)."
+            }
+          }
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Scenario question ids answered after reading."
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Quiz question ids that reinforce the lesson (introduced first once it is read)."
+        }
+      }
     }
   }
 }

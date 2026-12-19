@@ -9,4 +9,7 @@ public sealed record QuestionFile
     public string? Schema { get; init; }
 
     public IReadOnlyList<Question> Questions { get; init; } = [];
+
+    /// <summary>Lessons for this topic: a long read with a diagram, then written checks. See <see cref="Lesson"/>.</summary>
+    public IReadOnlyList<Lesson> Lessons { get; init; } = [];
 }

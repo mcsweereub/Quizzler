@@ -16,6 +16,9 @@ public enum AnswerOutcome
     Easy,
 }
 
+/// <summary>One topic's questions for choosing what to study: due now, never seen, and learned (seen, not due yet).</summary>
+public sealed record TopicCounts(string Topic, int Total, int Due, int Unseen, int Learned);
+
 /// <summary>Counts for the tray icon / notifications.</summary>
 /// <param name="MoreNew">Unseen questions beyond today's new-question limit (only offered on request, never counted as due).</param>
 public sealed record DueSummary(int DueReviews, int NewAvailable, DateTimeOffset? NextDueAt, int MoreNew = 0)
@@ -55,7 +58,43 @@ public sealed class QuizService(IQuizStore store, ReviewEngine engine, TimeProvi
     {
         var settings = store.GetStudySettings();
         return SessionPlanner.Plan(store.GetActiveQuestions(), store.GetCards(), settings, Now, filter,
-            moreNew ? SessionPlanner.MoreNewBatch(settings) : 0);
+            moreNew ? SessionPlanner.MoreNewBatch(settings) : 0, store.GetReadLessonQuestionIds());
+    }
+
+    /// <summary>Practice: every question in the filter, as many as wanted. See <see cref="SessionPlanner.PlanPractice"/>.</summary>
+    public SessionPlan PlanPractice(SessionFilter? filter = null, Random? shuffle = null) =>
+        SessionPlanner.PlanPractice(store.GetActiveQuestions(), store.GetCards(), Now, filter, shuffle);
+
+    /// <summary>
+    /// Per topic: how many questions it has in the filter's kinds and answer style, how many are due, unseen and
+    /// learned (seen, not due). The filter's own topics are ignored, so every topic can be shown with its counts.
+    /// </summary>
+    public IReadOnlyList<TopicCounts> CountTopics(SessionFilter? filter = null)
+    {
+        var f = (filter ?? SessionFilter.Everything) with { Topics = null };
+        var now = Now;
+        var cards = store.GetCards().ToDictionary(c => c.QuestionId);
+        return store.GetActiveQuestions()
+            .Where(f.Includes)
+            .GroupBy(q => q.Topic)
+            .Select(g =>
+            {
+                int due = 0, unseen = 0, learned = 0;
+                foreach (var q in g)
+                {
+                    if (!cards.TryGetValue(q.Id, out var c))
+                    {
+                        if (f.AllowsStage(q, CardStage.MultipleChoice, isNew: true)) unseen++;
+                    }
+                    else if (f.AllowsStage(q, c.Stage, isNew: false))
+                    {
+                        if (c.DueAt <= now) due++; else learned++;
+                    }
+                }
+                return new TopicCounts(g.Key, due + unseen + learned, due, unseen, learned);
+            })
+            .Where(t => t.Total > 0)
+            .ToList();
     }
 
     /// <summary>How many new questions "learn more" adds at most.</summary>
@@ -68,7 +107,8 @@ public sealed class QuizService(IQuizStore store, ReviewEngine engine, TimeProvi
         var cards = store.GetCards();
         var settings = store.GetStudySettings();
         var now = Now;
-        return filters.Select(f => SessionPlanner.Plan(questions, cards, settings, now, f)).ToList();
+        var firstNew = store.GetReadLessonQuestionIds();
+        return filters.Select(f => SessionPlanner.Plan(questions, cards, settings, now, f, firstNew: firstNew)).ToList();
     }
 
     public DueSummary GetDueSummary()
@@ -94,12 +134,17 @@ public sealed class QuizService(IQuizStore store, ReviewEngine engine, TimeProvi
         _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
     };
 
-    /// <summary>Applies the answer to the card, persists it, and returns the updated card.</summary>
+    /// <summary>
+    /// Applies the answer to the card, persists it, and returns the updated card. A question answered before it's due
+    /// (practice) keeps its schedule unless the answer was wrong: see <see cref="ReviewEngine.ApplyEarly"/>.
+    /// </summary>
     public CardState RecordAnswer(SessionItem item, AnswerOutcome outcome, string? response, TimeSpan elapsed, ReviewGrade? grade = null)
     {
         var now = Now;
         var rating = ToRating(outcome);
-        var updated = engine.Apply(item.Card, rating, now);
+        var updated = ReviewEngine.IsEarly(item.Card, item.IsNew, now)
+            ? engine.ApplyEarly(item.Card, rating, now)
+            : engine.Apply(item.Card, rating, now);
         store.SaveReview(updated, new ReviewLog(item.Question.Id, now, item.Stage, rating, response, elapsed)
         {
             Grade = grade,

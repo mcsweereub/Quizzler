@@ -97,6 +97,23 @@ internal static class Migrations
         );
         CREATE INDEX ix_explanations_question ON explanations(question_id);
         """,
+
+        // v4: lessons (imported from content like questions; retired, not deleted) and which ones the user has read.
+        """
+        CREATE TABLE lessons (
+            id            TEXT PRIMARY KEY,
+            topic         TEXT NOT NULL,
+            json          TEXT NOT NULL,
+            content_hash  TEXT NOT NULL,
+            retired       INTEGER NOT NULL DEFAULT 0,
+            updated_at    INTEGER NOT NULL
+        );
+        CREATE TABLE lesson_progress (
+            lesson_id     TEXT PRIMARY KEY,
+            opened_at     INTEGER,
+            read_at       INTEGER
+        );
+        """,
     ];
 
     public static int LatestVersion => Scripts.Length;

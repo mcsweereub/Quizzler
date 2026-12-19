@@ -125,12 +125,75 @@
                 <!-- ============ Choose what to study ============ -->
                 <Border Visibility="{Binding ShowPickerPanel, Converter={StaticResource BoolToVis}}">
                 <StackPanel DataContext="{Binding Picker}">
-                    <TextBlock Text="Choose what to study" FontSize="22" FontWeight="SemiBold" />
-                    <TextBlock Margin="0,4,0,0" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                               Text="Questions you leave out stay due and wait for a session that includes them." />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                        <RadioButton GroupName="StudyMode" Focusable="False" Margin="0,0,24,0" IsChecked="{Binding IsToday, Mode=OneWay}" Command="{Binding TodayCommand}">
+                            <StackPanel>
+                                <TextBlock Text="Today" FontWeight="SemiBold" />
+                                <TextBlock Text="What's due, plus a few new" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton GroupName="StudyMode" Focusable="False" IsChecked="{Binding Practice, Mode=OneWay}" Command="{Binding PracticeCommand}">
+                            <StackPanel>
+                                <TextBlock Text="Practice" FontWeight="SemiBold" />
+                                <TextBlock Text="As many as you like, no daily limit" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+                            </StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Title}" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Margin="0,4,0,0" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Text="{Binding Intro}" />
 
-                    <WrapPanel Margin="0,16,0,0">
-                        <Button Content="Everything due" Style="{StaticResource SecondaryButton}" Command="{Binding EverythingCommand}" />
+                    <DockPanel Margin="0,20,0,6" LastChildFill="False">
+                        <TextBlock Text="TOPICS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding TopicsText}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="10,0,0,0" VerticalAlignment="Center" />
+                        <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Padding="10,2" Command="{Binding ClearTopicsCommand}" />
+                        <Button DockPanel.Dock="Right" Content="Show all topics" Style="{StaticResource SecondaryButton}" Margin="0" Padding="10,2" Command="{Binding ExpandAllCommand}" />
+                    </DockPanel>
+                    <TextBlock FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"
+                               Text="Tick a category for all its topics, or open it to pick single topics. Nothing ticked = everything." />
+                    <ItemsControl ItemsSource="{Binding Groups}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:TopicGroup}">
+                                <Border BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,6" Padding="10,6">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <ToggleButton DockPanel.Dock="Right" IsChecked="{Binding IsExpanded}" Focusable="False" Padding="8,1">
+                                                <TextBlock FontSize="12">
+                                                    <Run Text="{Binding Topics.Count, Mode=OneWay}" /><Run Text=" topics" />
+                                                </TextBlock>
+                                            </ToggleButton>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" FontSize="12" Margin="0,0,12,0"
+                                                       Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+                                            <CheckBox IsChecked="{Binding IsChecked}" Focusable="False" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                            </CheckBox>
+                                        </DockPanel>
+                                        <ItemsControl ItemsSource="{Binding Topics}" Focusable="False" Margin="26,6,0,2"
+                                                      Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:TopicOption}">
+                                                    <CheckBox IsChecked="{Binding IsChecked}" Focusable="False" Width="230" Margin="0,0,8,6">
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding Name}" />
+                                                            <TextBlock Text="{Binding CountText}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <CheckBox Content="Shuffle the order (otherwise: due first, then new, then ones you've learned)" Focusable="False" Margin="0,8,0,0"
+                              IsChecked="{Binding Shuffle}" Visibility="{Binding Practice, Converter={StaticResource BoolToVis}}" />
+
+                    <TextBlock Text="QUICK PICKS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,22,0,6" />
+                    <WrapPanel>
+                        <Button Content="Everything" Style="{StaticResource SecondaryButton}" Command="{Binding EverythingCommand}" />
                         <Button Content="Multiple choice only" Style="{StaticResource SecondaryButton}" Command="{Binding MultipleChoiceCommand}" />
                         <Button Content="Typed only" Style="{StaticResource SecondaryButton}" Command="{Binding TypedCommand}" />
                         <Button Content="Coding exercises" Style="{StaticResource SecondaryButton}" Command="{Binding CodingCommand}" />
@@ -177,7 +240,7 @@
                     </ItemsControl>
 
                     <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
-                        <Button Content="Start (Enter)" Style="{StaticResource PrimaryButton}" Command="{Binding StartCommand}" IsEnabled="{Binding CanStart}" />
+                        <Button Content="{Binding StartText}" Style="{StaticResource PrimaryButton}" Command="{Binding StartCommand}" IsEnabled="{Binding CanStart}" />
                         <TextBlock Text="{Binding AvailableText}" VerticalAlignment="Center" Margin="6,0,0,0" />
                     </StackPanel>
                 </StackPanel>

@@ -10,14 +10,18 @@ public enum QuestionKind
     QueryPlan,
     CSharpExercise,
     SqlExercise,
+    Scenario,
 }
 
 public static class QuestionKinds
 {
     public static IReadOnlyList<QuestionKind> All { get; } = Enum.GetValues<QuestionKind>();
 
-    /// <summary>Kinds answered by multiple choice or typing (everything except coding exercises).</summary>
-    public static IReadOnlyList<QuestionKind> Quiz { get; } = All.Where(k => !IsExercise(k)).ToList();
+    /// <summary>Kinds answered by multiple choice or typing (everything except coding exercises and scenarios).</summary>
+    public static IReadOnlyList<QuestionKind> Quiz { get; } = All.Where(k => !IsWritten(k)).ToList();
+
+    /// <summary>Always answered in writing, so they only come with the "as scheduled" answer style.</summary>
+    public static bool IsWritten(QuestionKind kind) => IsExercise(kind) || kind == QuestionKind.Scenario;
 
     public static IReadOnlyList<QuestionKind> Exercises { get; } = [QuestionKind.CSharpExercise, QuestionKind.SqlExercise];
 
@@ -32,6 +36,7 @@ public static class QuestionKinds
         QuestionType.PredictResult => QuestionKind.SqlResult,
         QuestionType.WriteCode when q.Language == ExerciseLanguage.Sql => QuestionKind.SqlExercise,
         QuestionType.WriteCode => QuestionKind.CSharpExercise,
+        QuestionType.Scenario => QuestionKind.Scenario,
         _ => throw new ArgumentOutOfRangeException(nameof(q), q.Type, null),
     };
 
@@ -44,6 +49,7 @@ public static class QuestionKinds
         QuestionKind.QueryPlan => "SQL: indexes and query plans",
         QuestionKind.CSharpExercise => "C# coding exercises",
         QuestionKind.SqlExercise => "SQL coding exercises",
+        QuestionKind.Scenario => "Scenario analysis (written)",
         _ => kind.ToString(),
     };
 
@@ -57,6 +63,7 @@ public static class QuestionKinds
         QuestionKind.QueryPlan => "query-plan",
         QuestionKind.CSharpExercise => "csharp-exercise",
         QuestionKind.SqlExercise => "sql-exercise",
+        QuestionKind.Scenario => "scenario",
         _ => kind.ToString(),
     };
 

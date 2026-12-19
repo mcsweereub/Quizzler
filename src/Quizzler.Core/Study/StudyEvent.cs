@@ -30,6 +30,14 @@ public static class StudyEvent
 
     /// <summary>A code demo from Claude's explanation was run. Detail: "{question id}: {csharp|sql} {ok|error}".</summary>
     public const string DemoRun = "demo_run";
+
+    /// <summary>Claude marked a written scenario answer. Detail: "{question id}: {right|partly|wrong} {covered}/{points}",
+    /// or "{question id} failed: {reason}".</summary>
+    public const string AnswerAssessed = "answer_assessed";
+
+    /// <summary>A lesson was opened / its reading finished. Detail: "{lesson id}".</summary>
+    public const string LessonOpened = "lesson_opened";
+    public const string LessonRead = "lesson_read";
 }
 
 /// <summary>A row from the events table.</summary>

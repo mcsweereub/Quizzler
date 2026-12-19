@@ -112,14 +112,19 @@ public static class QuizzlerServer
         // Token-checked liveness (MyHub's module test calls it to confirm the token is enforced).
         api.MapGet("/status", () => Results.Json(new { ok = true, app = appId, version = Version }));
         api.MapGet("/state", (StudyHost host) => host.GetState());
-        api.MapPost("/plan", (StudyHost host, FilterDto filter) => host.Plan(filter));
+        api.MapPost("/plan", (StudyHost host, PlanRequest r) => host.Plan(r.Filter, r.Mode));
         api.MapGet("/stats", (StudyHost host) => host.GetStats());
 
-        api.MapPost("/session/start", (StudyHost host, StartRequest request) => host.Start(request.Filter, request.MoreNew));
+        api.MapPost("/session/start", (StudyHost host, StartRequest request) => host.Start(request.Filter, request.MoreNew, request.Mode, request.Shuffle));
         api.MapPost("/session/end", (StudyHost host) => host.End());
 
         api.MapPost("/answer/choice", (StudyHost host, ChoiceRequest r) => host.Choose(r.QuestionId, r.Index));
         api.MapPost("/answer/typed", (StudyHost host, TypedRequest r) => host.SubmitTyped(r.QuestionId, r.Text ?? ""));
+        api.MapPost("/answer/written", (StudyHost host, TypedRequest r) => host.SubmitWritten(r.QuestionId, r.Text ?? ""));
+        api.MapPost("/assess/retry", (StudyHost host, QuestionRequest r) => host.RetryAssessment(r.QuestionId));
+        api.MapGet("/lessons", (StudyHost host) => host.Lessons());
+        api.MapGet("/lessons/{id}", (StudyHost host, string id) => host.Lesson(id));
+        api.MapPost("/lessons/start", (StudyHost host, LessonStartRequest r) => host.StartLesson(r.LessonId ?? "", r.Part ?? ""));
         api.MapPost("/exercise/run", (StudyHost host, CodeRequest r) => host.RunExerciseAsync(r.QuestionId, r.Code ?? ""));
         api.MapPost("/exercise/draft", (StudyHost host, CodeRequest r) =>
         {

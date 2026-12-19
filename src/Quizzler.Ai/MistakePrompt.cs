@@ -159,12 +159,14 @@ public static class MistakePrompt
         var q = r.Question;
         var sb = new StringBuilder();
         sb.Append($"<card topic=\"{q.Topic}\" type=\"{KindName(q)}\" difficulty=\"{q.Difficulty}\">\n");
+        if (!string.IsNullOrWhiteSpace(q.Passage)) Tag(sb, "passage_to_analyse", q.Passage);
         Tag(sb, "question", q.Prompt);
         if (!string.IsNullOrWhiteSpace(q.Setup)) Tag(sb, "sql_setup", q.Setup);
         if (!string.IsNullOrWhiteSpace(q.Code)) Tag(sb, q.Type == QuestionType.PredictResult ? "sql_query" : "code", q.Code);
         if (!string.IsNullOrWhiteSpace(q.Helpers)) Tag(sb, "provided_helpers", q.Helpers);
         if (q.Tests.Count > 0) Tag(sb, "tests", string.Join('\n', q.Tests.Select(t => $"{t.Call}  =>  {t.Expect}")));
-        Tag(sb, q.IsExercise ? "reference_solution" : "correct_answer", q.Answer);
+        Tag(sb, q.IsExercise ? "reference_solution" : q.IsScenario ? "model_answer" : "correct_answer", q.Answer);
+        if (q.Rubric.Count > 0) Tag(sb, "key_points", string.Join('\n', q.Rubric.Select(p => "- " + p)));
         if (!string.IsNullOrWhiteSpace(q.Explanation)) Tag(sb, "card_explanation", q.Explanation);
         if (q.Distractors.Count > 0) Tag(sb, "wrong_options_shown", string.Join('\n', q.Distractors));
         sb.Append("</card>\n");

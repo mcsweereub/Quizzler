@@ -25,4 +25,7 @@ public interface IQuizStore
     void LogEvent(string kind, string? detail, DateTimeOffset at);
 
     IReadOnlyList<StudyEventLog> GetEventsSince(DateTimeOffset since);
+
+    /// <summary>Question ids of lessons the user has read: introduced before other new questions.</summary>
+    IReadOnlySet<string> GetReadLessonQuestionIds() => new HashSet<string>();
 }

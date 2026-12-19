@@ -11,8 +11,12 @@ public sealed record ContentIssue(string SourceFile, string? QuestionId, string 
         QuestionId is null ? $"{SourceFile}: {Message}" : $"{SourceFile} [{QuestionId}]: {Message}";
 }
 
+public sealed record LoadedLesson(Lesson Lesson, string SourceFile);
+
 public sealed record ContentLoadResult(IReadOnlyList<LoadedQuestion> Questions, IReadOnlyList<ContentIssue> Issues)
 {
+    public IReadOnlyList<LoadedLesson> Lessons { get; init; } = [];
+
     public bool IsValid => Issues.Count == 0;
 }
 
@@ -36,6 +40,7 @@ public static class ContentLoader
             .Order(StringComparer.OrdinalIgnoreCase);
 
         var questions = new List<LoadedQuestion>();
+        var lessons = new List<LoadedLesson>();
         var issues = new List<ContentIssue>();
 
         foreach (var file in files)
@@ -51,6 +56,7 @@ public static class ContentLoader
                     continue;
                 }
                 questions.AddRange(parsed.Questions.Select(q => new LoadedQuestion(q, relative)));
+                lessons.AddRange(parsed.Lessons.Select(l => new LoadedLesson(l, relative)));
             }
             catch (JsonException ex)
             {
@@ -59,6 +65,7 @@ public static class ContentLoader
         }
 
         issues.AddRange(ContentValidator.Validate(questions));
-        return new ContentLoadResult(questions, issues);
+        issues.AddRange(ContentValidator.ValidateLessons(lessons, questions));
+        return new ContentLoadResult(questions, issues) { Lessons = lessons };
     }
 }

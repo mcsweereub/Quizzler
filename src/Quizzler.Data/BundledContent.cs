@@ -30,6 +30,7 @@ public static class BundledContent
         if (!load.IsValid) return new BundledSyncResult(null, load.Issues);
 
         var report = db.ImportQuestions(load.Questions, DateTimeOffset.Now);
+        db.ImportLessons(load.Lessons, DateTimeOffset.Now);
         db.SetSetting(FingerprintKey, fingerprint);
         return new BundledSyncResult(report, []);
     }

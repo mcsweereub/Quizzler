@@ -30,7 +30,7 @@ public sealed partial class ClaudeCodeExplainer(string exePath, string? model = 
     private static string? Valid(string? model) => model is { Length: > 0 } && ModelPattern().IsMatch(model) ? model : null;
 
     /// <summary>The command-line arguments (the prompt itself goes to stdin).</summary>
-    public IReadOnlyList<string> Arguments()
+    public IReadOnlyList<string> Arguments(string? system = null)
     {
         var args = new List<string>
         {
@@ -39,11 +39,17 @@ public sealed partial class ClaudeCodeExplainer(string exePath, string? model = 
             "--effort", "medium",
         };
         if (Model is { } m) args.AddRange(["--model", m]);
-        args.AddRange(["--system-prompt", MistakePrompt.System]);
+        args.AddRange(["--system-prompt", system ?? MistakePrompt.System]);
         return args;
     }
 
-    public async IAsyncEnumerable<string> ExplainAsync(MistakeRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<string> ExplainAsync(MistakeRequest request, CancellationToken cancellationToken = default) =>
+        RunAsync(MistakePrompt.System, MistakePrompt.BuildTranscript(request), cancellationToken);
+
+    public IAsyncEnumerable<string> AskAsync(string system, string message, CancellationToken cancellationToken = default) =>
+        RunAsync(system, message, cancellationToken);
+
+    private async IAsyncEnumerable<string> RunAsync(string system, string input, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var start = new ProcessStartInfo(exePath)
         {
@@ -57,7 +63,7 @@ public sealed partial class ClaudeCodeExplainer(string exePath, string? model = 
             StandardErrorEncoding = Encoding.UTF8,
             WorkingDirectory = SandboxFolder(),
         };
-        foreach (var a in Arguments()) start.ArgumentList.Add(a);
+        foreach (var a in Arguments(system)) start.ArgumentList.Add(a);
         // Use the Claude login (subscription), never an API key that happens to be in the environment.
         start.Environment.Remove("ANTHROPIC_API_KEY");
         start.Environment.Remove("ANTHROPIC_AUTH_TOKEN");
@@ -80,7 +86,7 @@ public sealed partial class ClaudeCodeExplainer(string exePath, string? model = 
             var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
             try
             {
-                await process.StandardInput.WriteAsync(MistakePrompt.BuildTranscript(request));
+                await process.StandardInput.WriteAsync(input);
                 process.StandardInput.Close();
             }
             catch (IOException ex)
@@ -275,13 +281,23 @@ public static class ClaudeCodeLocator
     }
 }
 
-/// <summary>Where MyHub keeps its data (MYHUB_DATA in a Debug MyHub, else %APPDATA%\MyHub), as MyHub's ConfigService has it.</summary>
+/// <summary>
+/// Where the hub keeps its data, as its ConfigService has it: MYHUB_DATA in a Debug build, else %APPDATA%\Orpheus.
+/// The hub used to be called MyHub, so %APPDATA%\MyHub is used if Orpheus hasn't moved it yet.
+/// </summary>
 public static class HubPaths
 {
-    public static string DataDir =>
-        Environment.GetEnvironmentVariable("MYHUB_DATA") is { Length: > 0 } custom
-            ? custom
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyHub");
+    public static string DataDir
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("MYHUB_DATA") is { Length: > 0 } custom) return custom;
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var current = Path.Combine(appData, "Orpheus");
+            var old = Path.Combine(appData, "MyHub");
+            return !Directory.Exists(current) && Directory.Exists(old) ? old : current;
+        }
+    }
 
     public static string ConfigFile => Path.Combine(DataDir, "config.json");
 }

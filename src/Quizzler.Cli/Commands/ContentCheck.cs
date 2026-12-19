@@ -28,7 +28,8 @@ internal static class ContentCheck
             $"{byType.GetValueOrDefault(QuestionType.PredictOutput)} predict-output, " +
             $"{byType.GetValueOrDefault(QuestionType.PickTheCode)} pick-the-code, " +
             $"{byType.GetValueOrDefault(QuestionType.PredictResult)} predict-result, " +
-            $"{byType.GetValueOrDefault(QuestionType.WriteCode)} write-code[/])");
+            $"{byType.GetValueOrDefault(QuestionType.WriteCode)} write-code, {byType.GetValueOrDefault(QuestionType.Scenario)} scenario[/])" +
+            (load.Lessons.Count > 0 ? $" and [bold]{load.Lessons.Count}[/] lessons." : ""));
 
         var toRun = load.Questions.Count(q => ContentVerifier.IsRunnable(q.Question));
         if (!settings.NoRun && toRun > 0)

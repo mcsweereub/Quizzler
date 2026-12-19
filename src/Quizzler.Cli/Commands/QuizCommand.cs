@@ -37,6 +37,18 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         [Description("Also learn a batch of new questions past today's new-per-day limit.")]
         public bool MoreNew { get; set; }
 
+        [CommandOption("--topics <LIST>")]
+        [Description("Only these topics, comma-separated: a topic (csharp/linq), an area (csharp, sql) or a category (cs, dotnet, design, data, web).")]
+        public string? Topics { get; set; }
+
+        [CommandOption("--practice")]
+        [Description("Practice: every question in the choice, as many as you like (no daily limit). Right answers to questions that aren't due don't move their schedule.")]
+        public bool Practice { get; set; }
+
+        [CommandOption("--shuffle")]
+        [Description("With --practice: random order (otherwise due first, then new, then learned).")]
+        public bool Shuffle { get; set; }
+
         public override ValidationResult Validate()
         {
             if (Style is not null && SessionFilter.ParseStyle(Style) is null)
@@ -47,14 +59,34 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
                 if (bad.Count > 0)
                     return ValidationResult.Error($"Unknown type(s): {string.Join(", ", bad)}. Use: {string.Join(", ", QuestionKinds.All.Select(QuestionKinds.Key))}.");
             }
+            if (MoreNew && Practice) return ValidationResult.Error("--more-new is for daily study; --practice has no new-question limit.");
+            if (Shuffle && !Practice) return ValidationResult.Error("--shuffle only goes with --practice.");
             return ValidationResult.Success();
         }
 
-        public SessionFilter Filter => new()
+        /// <summary>The filter, with --topics names (topics, areas or category keys) expanded to the bank's topics.</summary>
+        public SessionFilter FilterFor(IEnumerable<string> bankTopics) => new()
         {
             Style = Style is null ? AnswerStyle.Mixed : SessionFilter.ParseStyle(Style)!.Value,
             Kinds = Types is null ? null : SessionFilter.ParseKinds(Types),
+            Topics = Topics is null ? null : ExpandTopics(Topics, bankTopics),
         };
+    }
+
+    /// <summary>"csharp/linq" stays, "csharp" (an area) and "dotnet" (a category) become all their topics.</summary>
+    public static HashSet<string> ExpandTopics(string list, IEnumerable<string> bankTopics)
+    {
+        var all = bankTopics.Distinct().ToList();
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in SessionFilter.ParseTopics(list))
+        {
+            var matches = all.Where(t => t.Equals(name, StringComparison.OrdinalIgnoreCase)
+                                         || TopicCatalog.AreaOf(t).Equals(name, StringComparison.OrdinalIgnoreCase)
+                                         || TopicCatalog.CategoryOf(t).Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count == 0) result.Add(name); // unknown: matches nothing, reported by the caller
+            result.UnionWith(matches);
+        }
+        return result;
     }
 
     private enum Next { Continue, Quit }
@@ -65,14 +97,25 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
     {
         var db = _db = QuizDatabase.Open(settings.ResolveDb());
         var service = new QuizService(db) { Client = "cli" };
-        var filter = settings.Filter;
-        var plan = service.PlanSession(filter, settings.MoreNew);
-
-        if (db.GetActiveQuestions().Count == 0)
+        var questions = db.GetActiveQuestions();
+        if (questions.Count == 0)
         {
             AnsiConsole.MarkupLine("No questions yet. Run [yellow]quizzler import[/] first.");
             return 0;
         }
+
+        var bankTopics = questions.Select(q => q.Topic).Distinct().ToList();
+        var filter = settings.FilterFor(bankTopics);
+        if (filter.Topics is { } picked && picked.Where(t => !bankTopics.Contains(t)).ToList() is { Count: > 0 } unknown)
+        {
+            AnsiConsole.MarkupLine($"[red]Unknown topic(s):[/] {Markup.Escape(string.Join(", ", unknown))}");
+            foreach (var (category, topics) in TopicCatalog.Group(bankTopics))
+                AnsiConsole.MarkupLine($"  [bold]{category.Key}[/] {Markup.Escape(category.Name)}: {Markup.Escape(string.Join(", ", topics))}");
+            return 1;
+        }
+
+        if (settings.Practice) return Practise(service, filter, settings);
+        var plan = service.PlanSession(filter, settings.MoreNew);
 
         if (plan.IsEmpty)
         {
@@ -104,6 +147,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
             AnsiConsole.WriteLine();
             var (next, wasCorrect) = items[i].Question.IsExercise
                 ? AskExercise(items[i], i + 1, items.Count, service)
+                : items[i].Question.IsScenario ? AskScenario(items[i], i + 1, items.Count, service)
                 : Ask(items[i], i + 1, items.Count, service, random);
             if (next == Next.Quit) break;
             answered++;
@@ -122,12 +166,68 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         return 0;
     }
 
+    /// <summary>
+    /// Practice: every question in the filter, no daily limit. A miss comes back a few questions later (like the app and
+    /// the hub: <see cref="StudySession.RetryGap"/>, at most <see cref="StudySession.MaxRetries"/> times).
+    /// </summary>
+    private int Practise(QuizService service, SessionFilter filter, Settings settings)
+    {
+        var random = new Random();
+        var plan = service.PlanPractice(filter, settings.Shuffle ? random : null);
+        if (plan.IsEmpty)
+        {
+            AnsiConsole.MarkupLine("There are no questions in that choice.");
+            return 0;
+        }
+
+        var items = plan.Items.Take(settings.Limit ?? int.MaxValue).ToList();
+        var what = filter.Topics is { Count: > 0 } ? filter.Describe() : filter.IsEverything ? "all topics" : filter.Describe();
+        AnsiConsole.MarkupLine($"[bold]Practice[/] [grey]({Markup.Escape(what)})[/]: {items.Count} questions, " +
+                               $"{plan.DueReviews} due, {plan.NewCards} new. [grey]Type q at any answer prompt to stop.[/]");
+        service.LogEvent(StudyEvent.SessionStarted, $"practice: {plan.DueReviews} due, {plan.NewCards} new, {plan.Learned} learned; filter {filter.Serialize()}");
+
+        var retries = new Dictionary<string, int>();
+        int answered = 0, correct = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            AnsiConsole.WriteLine();
+            var item = items[i];
+            var (next, wasCorrect) = item.Question.IsExercise
+                ? AskExercise(item, i + 1, items.Count, service)
+                : item.Question.IsScenario ? AskScenario(item, i + 1, items.Count, service)
+                : Ask(item, i + 1, items.Count, service, random);
+            if (next == Next.Quit) break;
+            answered++;
+            if (wasCorrect)
+            {
+                correct++;
+                continue;
+            }
+
+            var tries = retries.GetValueOrDefault(item.Question.Id);
+            var card = _db.GetCards().FirstOrDefault(c => c.QuestionId == item.Question.Id);
+            if (card is not null && tries < StudySession.MaxRetries && filter.AllowsStage(item.Question, card.Stage, isNew: false))
+            {
+                retries[item.Question.Id] = tries + 1;
+                items.Insert(Math.Min(i + 1 + StudySession.RetryGap, items.Count), new SessionItem(item.Question, card, IsNew: false));
+                AnsiConsole.MarkupLine("[grey]It'll come back in a few questions.[/]");
+            }
+        }
+        service.LogEvent(StudyEvent.SessionEnded, $"practice: {answered} answered, {correct} correct");
+
+        AnsiConsole.WriteLine();
+        AnsiConsole.Write(new Rule("[bold]Practice done[/]").LeftJustified());
+        if (answered > 0)
+            AnsiConsole.MarkupLine($"Answered {answered}, correct {correct} ({100 * correct / answered}%).");
+        return 0;
+    }
+
     private (Next Next, bool Correct) Ask(SessionItem item, int index, int total, QuizService service, Random random)
     {
         var q = item.Question;
         var mode = item.Stage == CardStage.MultipleChoice ? "multiple choice" : "type your answer";
         var badge = item.IsNew ? " [aqua]NEW[/]" : "";
-        AnsiConsole.Write(new Rule($"[grey]{index}/{total} · {Markup.Escape(q.Topic)} · difficulty {q.Difficulty} · {mode}[/]{badge}").LeftJustified());
+        AnsiConsole.Write(new Rule($"[grey]{index}/{total} · {Markup.Escape(TopicCatalog.Name(q.Topic))} · difficulty {q.Difficulty} · {mode}[/]{badge}").LeftJustified());
 
         AnsiConsole.MarkupLine(Format(q.Prompt));
 
@@ -252,6 +352,92 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         return (Next.Continue, isCorrect);
     }
 
+    /// <summary>
+    /// A scenario: read the passage, write an analysis, and Claude marks it against the key points (or, without Claude,
+    /// the user marks it against them). The user has the last word: right, partly (= hard) or wrong.
+    /// </summary>
+    private (Next Next, bool Correct) AskScenario(SessionItem item, int index, int total, QuizService service)
+    {
+        var q = item.Question;
+        var badge = item.IsNew ? " [aqua]NEW[/]" : "";
+        AnsiConsole.Write(new Rule($"[grey]{index}/{total} · {Markup.Escape(TopicCatalog.Name(q.Topic))} · difficulty {q.Difficulty} · written[/]{badge}").LeftJustified());
+        AnsiConsole.Write(new Panel(new Markup(Format(q.Passage ?? ""))) { Header = new PanelHeader(" Read this "), Border = BoxBorder.Rounded });
+        AnsiConsole.MarkupLine(Format(q.Prompt));
+
+        var stopwatch = Stopwatch.StartNew();
+        var response = ReadMultiLine("Write your analysis (one paragraph)");
+        if (response is null || IsQuit(response)) return (Next.Quit, false);
+        stopwatch.Stop();
+
+        var (claude, via) = Explainers.Choose(new ApiKeyStore(_db.GetSetting, _db.SetOrDeleteSetting).GetKey());
+        Assessment? marked = null;
+        if (claude is not null && response.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length >= 5)
+        {
+            try
+            {
+                marked = AnsiConsole.Status().Start($"Claude is marking your answer ({via})…",
+                    _ => AnswerAssessor.AssessAsync(claude, q, response).GetAwaiter().GetResult());
+                service.LogEvent(StudyEvent.AnswerAssessed, $"{q.Id}: {Assessment.Key(marked.Verdict)} {marked.CoveredCount}/{marked.Covered.Count}");
+            }
+            catch (ExplainException ex)
+            {
+                service.LogEvent(StudyEvent.AnswerAssessed, $"{q.Id} failed: {ex.Message}");
+                AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(ex.Message)}[/] [grey]Mark it yourself.[/]");
+            }
+        }
+
+        if (marked is not null)
+        {
+            AnsiConsole.MarkupLine(marked.Verdict switch
+            {
+                Verdict.Right => "[green]✔ Right[/]",
+                Verdict.Partly => "[yellow]◐ Partly right[/]",
+                _ => "[red]✘ Not quite[/]",
+            });
+            AnsiConsole.MarkupLine(Format(marked.Feedback));
+        }
+        AnsiConsole.MarkupLine(marked is null ? "[bold]A good answer makes these points:[/]" : "[bold]Key points:[/]");
+        for (var p = 0; p < q.Rubric.Count; p++)
+        {
+            var mark = marked is null ? "•" : marked.Covered[p] ? "[green]✔[/]" : "[red]✘[/]";
+            AnsiConsole.MarkupLine($"  {mark} {Format(q.Rubric[p])}");
+        }
+        AnsiConsole.MarkupLine("[bold]A model answer:[/]");
+        AnsiConsole.MarkupLine(Format(q.Answer));
+        AnsiConsole.MarkupLine($"[grey]{Format(q.Explanation)}[/]");
+
+        var suggested = marked?.Verdict switch
+        {
+            Verdict.Right => AnswerOutcome.Right,
+            Verdict.Partly => AnswerOutcome.Guessed,
+            Verdict.Wrong => AnswerOutcome.Wrong,
+            _ => (AnswerOutcome?)null,
+        };
+        AnsiConsole.MarkupLine("[grey][[1]] right · [[2]] partly · [[3]] wrong" + (suggested is null ? "" : " · [[Enter]] agree with Claude") +
+                               " · [[x]] extended explanation · [[f]] flag question[/]");
+        AnswerOutcome outcome;
+        while (true)
+        {
+            var key = (ReadLine("> ") ?? "3").Trim().ToLowerInvariant();
+            if (key == "" && suggested is { } s) { outcome = s; break; }
+            if (key == "1") { outcome = AnswerOutcome.Right; break; }
+            if (key == "2") { outcome = AnswerOutcome.Guessed; break; }
+            if (key == "3" || IsQuit(key)) { outcome = AnswerOutcome.Wrong; break; }
+            if (key == "x") { Explain(service, new MistakeRequest(q)); continue; }
+            if (key == "f")
+            {
+                var note = ReadLine("What's wrong with it? (optional): ");
+                service.Flag(q.Id, note);
+                AnsiConsole.MarkupLine("[yellow]Flagged.[/]");
+            }
+        }
+
+        var grade = marked is null ? ReviewGrade.SelfGraded : marked.Verdict == Verdict.Wrong ? ReviewGrade.Incorrect : ReviewGrade.Correct;
+        var updated = service.RecordAnswer(item, outcome, response, stopwatch.Elapsed, grade);
+        AnsiConsole.MarkupLine($"[grey]Next time: {TimeText.Until(updated.DueAt - service.Now)}.[/]");
+        return (Next.Continue, outcome != AnswerOutcome.Wrong);
+    }
+
     /// <summary>After an answer: refine the rating, override a too-strict grader, ask Claude why, or flag a bad question.</summary>
     private AnswerOutcome FollowUp(Question q, QuizService service, bool isCorrect, bool canOverride, MistakeRequest? explain, bool struggled = false)
     {
@@ -349,7 +535,7 @@ public sealed partial class QuizCommand : Command<QuizCommand.Settings>
         var q = item.Question;
         var isSql = q.Language == ExerciseLanguage.Sql;
         var badge = item.IsNew ? " [aqua]NEW[/]" : "";
-        AnsiConsole.Write(new Rule($"[grey]{index}/{total} · {Markup.Escape(q.Topic)} · difficulty {q.Difficulty} · coding exercise[/]{badge}").LeftJustified());
+        AnsiConsole.Write(new Rule($"[grey]{index}/{total} · {Markup.Escape(TopicCatalog.Name(q.Topic))} · difficulty {q.Difficulty} · coding exercise[/]{badge}").LeftJustified());
         AnsiConsole.MarkupLine(Format(q.Prompt));
 
         if (isSql)

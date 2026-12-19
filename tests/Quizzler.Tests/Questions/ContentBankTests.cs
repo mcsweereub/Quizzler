@@ -24,6 +24,16 @@ public class ContentBankTests
         Assert.True(Bank.Value.IsValid, "Content issues:\n" + string.Join("\n", Bank.Value.Issues));
     }
 
+    /// <summary>Every topic must sit in a category and have a display name (add both to TopicCatalog for a new file).</summary>
+    [Fact]
+    public void Every_topic_has_a_category_and_a_name()
+    {
+        var missing = Bank.Value.Questions.Select(q => q.Question.Topic).Distinct()
+            .Where(t => !TopicCatalog.HasName(t) || TopicCatalog.CategoryOf(t) == TopicCatalog.OtherKey)
+            .Order().ToList();
+        Assert.True(missing.Count == 0, "Add these topics to TopicCatalog (category area + name):\n" + string.Join("\n", missing));
+    }
+
     /// <summary>Compiles and runs every predict-output snippet and checks the answer key against real output.</summary>
     [Fact]
     public async Task Predict_output_answers_match_actual_output()

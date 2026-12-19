@@ -20,12 +20,18 @@ public sealed record PendingAnswer(AnswerState State, string Response, bool CanO
 /// One sitting of questions, independent of any UI: walk the plan, build multiple-choice options,
 /// grade answers, and record outcomes through <see cref="QuizService"/>.
 /// Flow per question: <see cref="MoveNext"/> → Submit* → <see cref="Complete"/>.
+/// In a practice session a missed question comes back <see cref="RetryGap"/> questions later (up to
+/// <see cref="MaxRetries"/> times), so it's drilled until it sticks.
 /// </summary>
 public sealed class StudySession
 {
+    public const int RetryGap = 4;
+    public const int MaxRetries = 3;
+
     private readonly QuizService _service;
     private readonly Random _random;
-    private readonly IReadOnlyList<SessionItem> _items;
+    private readonly List<SessionItem> _items;
+    private readonly Dictionary<string, int> _retries = [];
     private readonly Stopwatch _stopwatch = new();
     private int _index = -1;
 
@@ -34,12 +40,15 @@ public sealed class StudySession
     public StudySession(QuizService service, SessionPlan plan, Random? random = null, SessionFilter? filter = null)
     {
         _service = service;
-        _items = plan.Items;
+        _items = [.. plan.Items];
         _random = random ?? new Random();
         Filter = filter ?? SessionFilter.Everything;
+        Mode = plan.Mode;
         if (_items.Count > 0)
         {
-            var detail = $"{plan.DueReviews} reviews, {plan.NewCards} new";
+            var detail = Mode == SessionMode.Practice
+                ? $"practice: {_items.Count} questions ({plan.DueReviews} due, {plan.NewCards} new, {plan.Learned} learned)"
+                : $"{plan.DueReviews} reviews, {plan.NewCards} new";
             if (!Filter.IsEverything) detail += $"; filter {Filter.Serialize()}";
             _service.LogEvent(StudyEvent.SessionStarted, detail);
         }
@@ -51,12 +60,22 @@ public sealed class StudySession
 
     public SessionFilter Filter { get; }
 
+    public SessionMode Mode { get; }
+
+    /// <summary>The last completed question was missed in practice and will come back later in this session.</summary>
+    public bool LastRequeued { get; private set; }
+
+    /// <summary>Questions still to come after the current one.</summary>
+    public int Remaining => Math.Max(0, _items.Count - Math.Max(0, _index + 1));
+
     /// <summary>Logs the end of the session (once). Called automatically when the last question is done; call it if the user quits early.</summary>
     public void End()
     {
         if (_ended) return;
         _ended = true;
-        _service.LogEvent(StudyEvent.SessionEnded, $"{Answered}/{Total} answered, {CorrectCount} correct");
+        _service.LogEvent(StudyEvent.SessionEnded, Mode == SessionMode.Practice
+            ? $"practice: {Answered} answered, {CorrectCount} correct"
+            : $"{Answered}/{Total} answered, {CorrectCount} correct");
     }
 
     public int Total => _items.Count;
@@ -85,7 +104,7 @@ public sealed class StudySession
             return false;
         }
 
-        if (item.Stage == CardStage.MultipleChoice && !item.Question.IsExercise)
+        if (item.Stage == CardStage.MultipleChoice && !item.Question.IsWritten)
             Choices = MultipleChoice.Build(item.Question, _random);
         _stopwatch.Restart();
         return true;
@@ -106,6 +125,7 @@ public sealed class StudySession
     {
         var item = RequireUnanswered();
         if (item.Question.IsExercise) throw new InvalidOperationException("Exercises are graded by running them; use SubmitExercise.");
+        if (item.Question.IsScenario) throw new InvalidOperationException("Scenarios are answered with SubmitWritten.");
         if (item.Stage != CardStage.Typed) throw new InvalidOperationException("Current question is multiple choice.");
 
         _stopwatch.Stop();
@@ -116,6 +136,30 @@ public sealed class StudySession
             _ => AnswerState.NeedsSelfGrade,
         };
         return Pending = new PendingAnswer(state, text, CanOverride: state == AnswerState.Incorrect);
+    }
+
+    /// <summary>
+    /// Submits a written answer to a scenario. It starts as self-graded; when Claude has marked it, the front end calls
+    /// <see cref="Assess"/>, and the user still confirms (or overrides) the outcome.
+    /// </summary>
+    public PendingAnswer SubmitWritten(string text)
+    {
+        var item = RequireUnanswered();
+        if (!item.Question.IsScenario) throw new InvalidOperationException("Current question is not a scenario.");
+
+        _stopwatch.Stop();
+        return Pending = new PendingAnswer(AnswerState.NeedsSelfGrade, text, CanOverride: true);
+    }
+
+    /// <summary>
+    /// Records Claude's verdict on the pending scenario answer: it becomes the grader's verdict in the review log
+    /// (so a different outcome from the user shows up as an override). "Partly" counts as correct.
+    /// </summary>
+    public PendingAnswer Assess(bool correct)
+    {
+        var pending = Pending ?? throw new InvalidOperationException("Submit an answer first.");
+        if (Current is not { Question.IsScenario: true }) throw new InvalidOperationException("Current question is not a scenario.");
+        return Pending = pending with { State = correct ? AnswerState.Correct : AnswerState.Incorrect, CanOverride = true };
     }
 
     /// <summary>
@@ -150,6 +194,19 @@ public sealed class StudySession
         Answered++;
         if (outcome != AnswerOutcome.Wrong) CorrectCount++;
         Pending = null;
+
+        LastRequeued = false;
+        if (Mode == SessionMode.Practice && outcome == AnswerOutcome.Wrong)
+        {
+            var tries = _retries.GetValueOrDefault(item.Question.Id);
+            // A missed question drops back to multiple choice: don't re-ask it in a "typed only" session.
+            if (tries < MaxRetries && Filter.AllowsStage(item.Question, card.Stage, isNew: false))
+            {
+                _retries[item.Question.Id] = tries + 1;
+                _items.Insert(Math.Min(_index + 1 + RetryGap, _items.Count), new SessionItem(item.Question, card, IsNew: false));
+                LastRequeued = true;
+            }
+        }
         return card;
     }
 

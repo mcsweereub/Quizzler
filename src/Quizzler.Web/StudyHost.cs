@@ -16,8 +16,11 @@ namespace Quizzler.Web;
 /// </summary>
 public sealed class StudyHost
 {
-    /// <summary>Shared with the tray app: the last filter chosen in either.</summary>
+    /// <summary>Shared with the tray app: the last Today filter chosen in either.</summary>
     public const string SessionFilterKey = "session_filter";
+
+    /// <summary>The last practice choice: a serialised <see cref="SessionFilter"/>, plus ";order=shuffle" when shuffled.</summary>
+    public const string PracticeFilterKey = "practice_filter";
 
     private readonly object _gate = new();
     private readonly QuizDatabase _db;
@@ -26,6 +29,9 @@ public sealed class StudyHost
 
     private StudySession? _session;
     private string _description = "";
+    private bool _shuffle;
+    private Lesson? _lesson; // the lesson whose checks or questions the session is
+    private AssessState? _assess; // Claude marking the current written answer
     private string? _homeMessage;
     private CompletedDto? _lastCompleted;
 
@@ -61,15 +67,35 @@ public sealed class StudyHost
         lock (_gate) return State();
     }
 
-    /// <summary>Counts for the picker: the chosen filter's total, and each kind's count in the chosen style.</summary>
-    public PlanDto Plan(FilterDto filter)
+    /// <summary>
+    /// Counts for choosing what to study, in "daily" or "practice" mode: the session the filter gives, each kind's
+    /// count, and every category and topic with its due / unseen / learned counts (in the chosen style and kinds).
+    /// </summary>
+    public PlanDto Plan(FilterDto filter, string? mode = null)
     {
         var chosen = ToFilter(filter);
+        var practice = IsPractice(mode);
         var kinds = QuestionKinds.All;
-        var plans = _service.PlanSessions(kinds.Select(k => chosen with { Kinds = new HashSet<QuestionKind> { k } }).Prepend(chosen));
-        return new PlanDto(plans[0].Items.Count, plans[0].DueReviews, plans[0].NewCards,
-            kinds.Select((k, i) => new KindCountDto(QuestionKinds.Key(k), QuestionKinds.Label(k), plans[i + 1].Items.Count, QuestionKinds.IsExercise(k))).ToList());
+        var filters = kinds.Select(k => chosen with { Kinds = new HashSet<QuestionKind> { k } }).Prepend(chosen).ToList();
+        var plans = practice ? filters.Select(f => _service.PlanPractice(f)).ToList() : _service.PlanSessions(filters);
+        var topics = _service.CountTopics(chosen).ToDictionary(t => t.Topic);
+        var categories = TopicCatalog.Group(topics.Keys)
+            .Select(g => new CategoryDto(g.Category.Key, g.Category.Name, g.Topics
+                .Select(t => topics[t])
+                .Select(t => new TopicCountDto(t.Topic, TopicCatalog.Name(t.Topic), t.Total, t.Due, t.Unseen, t.Learned))
+                .ToList()))
+            .ToList();
+        return new PlanDto(plans[0].Items.Count, plans[0].DueReviews, plans[0].NewCards, plans[0].Learned,
+            kinds.Select((k, i) => new KindCountDto(QuestionKinds.Key(k), QuestionKinds.Label(k), plans[i + 1].Items.Count, QuestionKinds.IsExercise(k))).ToList(),
+            categories);
     }
+
+    private static bool IsPractice(string? mode) => mode switch
+    {
+        null or "" or "daily" => false,
+        "practice" => true,
+        _ => throw new StudyError(400, $"\"{mode}\" isn't a study mode (daily or practice)."),
+    };
 
     public StatsDto GetStats()
     {
@@ -86,17 +112,40 @@ public sealed class StudyHost
 
     // ------------------------------------------------------------------ session
 
-    /// <param name="filter">Null = everything due. A filter is remembered for next time (shared with the tray app).</param>
-    /// <param name="moreNew">Add a batch of new questions past today's limit ("learn more"). The filter isn't remembered.</param>
-    public StateDto Start(FilterDto? filter, bool moreNew = false)
+    /// <param name="filter">Null = everything (due, in daily mode). A filter is remembered for next time: the daily one
+    /// is shared with the tray app, the practice one is kept separately.</param>
+    /// <param name="moreNew">Daily: add a batch of new questions past today's limit ("learn more"). The filter isn't remembered.</param>
+    /// <param name="mode">"daily" (default): spaced repetition. "practice": every question in the filter, as many as wanted.</param>
+    /// <param name="shuffle">Practice: random order.</param>
+    public StateDto Start(FilterDto? filter, bool moreNew = false, string? mode = null, bool shuffle = false)
     {
         lock (_gate)
         {
             if (_session is { IsFinished: false, Pending: not null })
                 throw new StudyError(409, "Finish the current question first.");
+            var practice = IsPractice(mode);
             EndCore();
+            _lesson = null;
 
             var chosen = filter is null ? SessionFilter.Everything : ToFilter(filter);
+            if (practice)
+            {
+                _db.SetSetting(PracticeFilterKey, chosen.Serialize() + (shuffle ? ";order=shuffle" : ""));
+                var practicePlan = _service.PlanPractice(chosen, shuffle ? _random : null);
+                if (practicePlan.IsEmpty)
+                {
+                    _homeMessage = "There are no questions in that choice. Pick some topics, or allow more question types.";
+                    return State();
+                }
+                _session = new StudySession(_service, practicePlan, _random, chosen);
+                _shuffle = shuffle;
+                _description = chosen.Topics is { Count: > 0 } ? chosen.Describe() : "All topics";
+                _homeMessage = null;
+                _lastCompleted = null;
+                Advance();
+                return State();
+            }
+
             if (filter is not null && !moreNew) _db.SetSetting(SessionFilterKey, chosen.Serialize());
 
             var plan = _service.PlanSession(chosen, moreNew);
@@ -154,12 +203,99 @@ public sealed class StudyHost
         }
     }
 
+    // ------------------------------------------------------------------ written answers (scenarios), marked by Claude
+
+    /// <summary>Claude marking one written answer. Runs in the background; the page polls /api/state meanwhile.</summary>
+    public sealed class AssessState(string questionId, string answer, string? via)
+    {
+        public string QuestionId { get; } = questionId;
+        public string Answer { get; } = answer;
+        public string? Via { get; } = via;
+        public bool Running { get; set; } = true;
+        public Assessment? Result { get; set; }
+        public string? Error { get; set; }
+        public CancellationTokenSource Cancel { get; } = new();
+        public Task Task { get; set; } = Task.CompletedTask;
+    }
+
+    /// <summary>The marking in progress or just finished (tests wait on its Task).</summary>
+    public AssessState? Assessment { get { lock (_gate) return _assess; } }
+
+    public const int MinWrittenWords = 5;
+
+    public StateDto SubmitWritten(string questionId, string text)
+    {
+        lock (_gate)
+        {
+            var session = RequireQuestion(questionId);
+            if (!session.Current!.Question.IsScenario) throw new StudyError(400, "This question isn't a written one.");
+            var words = (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+            if (words < MinWrittenWords) throw new StudyError(400, $"Write at least a sentence or two ({MinWrittenWords}+ words).");
+            session.SubmitWritten(text!.Trim());
+            StartAssessCore(session.Current, text.Trim());
+            return State();
+        }
+    }
+
+    /// <summary>Asks Claude to mark the pending written answer again (after an error).</summary>
+    public StateDto RetryAssessment(string questionId)
+    {
+        lock (_gate)
+        {
+            var (_, item, pending) = RequirePending(questionId);
+            if (!item.Question.IsScenario) throw new StudyError(400, "This question isn't a written one.");
+            if (_assess is { Running: true }) throw new StudyError(409, "Claude is still marking it.");
+            StartAssessCore(item, pending.Response);
+            return State();
+        }
+    }
+
+    private void StartAssessCore(SessionItem item, string answer)
+    {
+        _assess?.Cancel.Cancel();
+        _assess = null;
+        var (claude, via) = _chooseExplainer(Keys().GetKey());
+        if (claude is null) return; // self-graded against the key points
+
+        var state = new AssessState(item.Question.Id, answer, via);
+        _assess = state;
+        state.Task = Task.Run(async () =>
+        {
+            try
+            {
+                var result = await AnswerAssessor.AssessAsync(claude, item.Question, answer, state.Cancel.Token);
+                lock (_gate)
+                {
+                    state.Running = false;
+                    state.Result = result;
+                    if (_assess != state) return;
+                    if (_session is { Current: var current, Pending: not null } s && current == item) s.Assess(result.Verdict != Verdict.Wrong);
+                    _service.LogEvent(StudyEvent.AnswerAssessed,
+                        $"{item.Question.Id}: {Ai.Assessment.Key(result.Verdict)} {result.CoveredCount}/{result.Covered.Count}");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                lock (_gate) state.Running = false;
+            }
+            catch (Exception ex)
+            {
+                lock (_gate)
+                {
+                    state.Running = false;
+                    state.Error = ex is ExplainException ? ex.Message : $"Couldn't get Claude's marking: {ex.Message}";
+                    if (_assess == state) _service.LogEvent(StudyEvent.AnswerAssessed, $"{item.Question.Id} failed: {state.Error}");
+                }
+            }
+        });
+    }
+
     public StateDto SubmitTyped(string questionId, string text)
     {
         lock (_gate)
         {
             var session = RequireQuestion(questionId);
-            if (session.Current!.Question.IsExercise || session.Current.Stage != CardStage.Typed)
+            if (session.Current!.Question.IsWritten || session.Current.Stage != CardStage.Typed)
                 throw new StudyError(400, "This question isn't typed.");
             if (string.IsNullOrWhiteSpace(text)) throw new StudyError(400, "Type an answer first.");
             session.SubmitTyped(text.TrimEnd());
@@ -250,8 +386,20 @@ public sealed class StudyHost
         lock (_gate)
         {
             var (session, item, pending) = RequirePending(questionId);
+            if (item.Question.IsScenario && _assess is { Running: true } && outcome == "next")
+                throw new StudyError(409, "Claude is still marking it. Wait, or choose right / partly / wrong yourself.");
             var value = outcome switch
             {
+                // Written answers: the user always has the last word (Claude's verdict is the suggestion).
+                "right" when item.Question.IsScenario => AnswerOutcome.Right,
+                "partly" when item.Question.IsScenario => AnswerOutcome.Guessed,
+                "wrong" when item.Question.IsScenario => AnswerOutcome.Wrong,
+                "next" when item.Question.IsScenario && _assess?.Result is { } marked => marked.Verdict switch
+                {
+                    Verdict.Right => AnswerOutcome.Right,
+                    Verdict.Partly => AnswerOutcome.Guessed,
+                    _ => AnswerOutcome.Wrong,
+                },
                 "next" when pending.State == AnswerState.NeedsSelfGrade => throw new StudyError(400, "Say whether you got it right."),
                 "next" => DefaultOutcome(item, pending),
                 "guessed" when pending.State == AnswerState.Correct => AnswerOutcome.Guessed,
@@ -262,9 +410,11 @@ public sealed class StudyHost
                 _ => throw new StudyError(400, $"\"{outcome}\" isn't possible for this answer."),
             };
 
+            var early = ReviewEngine.IsEarly(item.Card, item.IsNew, _service.Now);
             var card = session.Complete(value);
             _lastCompleted = new CompletedDto(item.Question.Id, value != AnswerOutcome.Wrong,
-                TimeText.Until(card.DueAt - _service.Now), card.Stage == CardStage.Typed ? "typed" : "multiple choice");
+                TimeText.Until(card.DueAt - _service.Now), card.Stage == CardStage.Typed ? "typed" : "multiple choice",
+                Early: early && value != AnswerOutcome.Wrong, Requeued: session.LastRequeued);
             Advance();
             return State();
         }
@@ -497,6 +647,8 @@ public sealed class StudyHost
         _lastRun = null;
         _running = false;
         _flagged = false;
+        _assess?.Cancel.Cancel();
+        _assess = null;
         foreach (var t in _thread) t.Cancel.Cancel(); // stop Claude writing about the old question
         _thread.Clear();
         _threadFor = null;
@@ -539,22 +691,29 @@ public sealed class StudyHost
     {
         Style = SessionFilter.ParseStyle(dto.Style ?? "") ?? AnswerStyle.Mixed,
         Kinds = dto.Kinds is { Count: > 0 } ? SessionFilter.ParseKinds(string.Join(',', dto.Kinds)) : null,
+        Topics = dto.Topics is { Count: > 0 } ? SessionFilter.ParseTopics(string.Join(',', dto.Topics)) : null,
     };
 
     private static FilterDto ToDto(SessionFilter f) => new(
         f.Style switch { AnswerStyle.MultipleChoiceOnly => "mc", AnswerStyle.TypedOnly => "typed", _ => "mixed" },
-        f.Kinds is null ? [] : f.Kinds.Order().Select(QuestionKinds.Key).ToList());
+        f.Kinds is null ? [] : f.Kinds.Order().Select(QuestionKinds.Key).ToList(),
+        f.Topics is null ? [] : f.Topics.Order(StringComparer.Ordinal).ToList());
 
     private StateDto State()
     {
         if (_session is null) return new StateDto("home", Home(), null, null, null, null, null);
 
-        var progress = new SessionDto(_session.Position, _session.Total, _session.Answered, _session.CorrectCount, _description);
+        var practice = _session.Mode == SessionMode.Practice;
+        var modeName = _lesson is not null ? "lesson" : practice ? "practice" : "daily";
+        var progress = new SessionDto(_session.Position, _session.Total, _session.Answered, _session.CorrectCount, _description,
+            modeName, _session.Remaining);
         if (_session.IsFinished || _session.Current is null)
         {
             var next = _service.GetDueSummary().NextDueAt is { } at ? TimeText.Until(at - _service.Now) : null;
             return new StateDto("finished", null, progress, null, null, _lastCompleted,
-                new FinishedDto(_session.Answered, _session.CorrectCount, next, LearnMore(_session.Filter)));
+                new FinishedDto(_session.Answered, _session.CorrectCount, next, practice ? null : LearnMore(_session.Filter),
+                    modeName, practice && _lesson is null ? ToDto(_session.Filter) : null, _shuffle,
+                    _lesson is null ? null : new LessonRefDto(_lesson.Id, _lesson.Title, true)));
         }
 
         var item = _session.Current;
@@ -567,8 +726,11 @@ public sealed class StudyHost
         var summary = _service.GetDueSummary();
         var next = summary.NextDueAt is { } at ? TimeText.Until(at - _service.Now) : null;
         var saved = SessionFilter.Parse(_db.GetSetting(SessionFilterKey));
+        var practiceText = _db.GetSetting(PracticeFilterKey);
+        var practice = SessionFilter.Parse(practiceText);
+        var shuffle = practiceText?.Split(';').Any(p => p.Trim() == "order=shuffle") == true;
         return new HomeDto(_db.GetActiveQuestions().Count > 0, summary.DueReviews, summary.NewAvailable, next, ToDto(saved), _homeMessage,
-            LearnMore(SessionFilter.Everything, summary.MoreNew));
+            LearnMore(SessionFilter.Everything, summary.MoreNew), ToDto(practice), shuffle);
     }
 
     /// <summary>
@@ -590,7 +752,7 @@ public sealed class StudyHost
     private QuestionDto Question(SessionItem item)
     {
         var q = item.Question;
-        var mode = q.IsExercise ? "exercise" : item.Stage == CardStage.MultipleChoice ? "choice" : "typed";
+        var mode = q.IsExercise ? "exercise" : q.IsScenario ? "written" : item.Stage == CardStage.MultipleChoice ? "choice" : "typed";
         var kind = QuestionKinds.Of(q);
 
         IReadOnlyList<SqlTableDto>? tables =
@@ -638,7 +800,18 @@ public sealed class StudyHost
             q.Type == QuestionType.PredictResult ? "sql" : "csharp",
             tables, _tablesError,
             options, options is not null && (q.Type == QuestionType.PickTheCode || options.Any(o => o.Contains('\n'))),
-            typed, exercise);
+            typed, exercise, TopicCatalog.Name(q.Topic),
+            q.IsScenario ? new ScenarioDto(q.Passage ?? "", q.Rubric.Count, _chooseExplainer(Keys().GetKey()).Explainer is not null) : null,
+            LessonOf(q.Id));
+    }
+
+    private LessonRefDto? LessonOf(string questionId)
+    {
+        if (_lesson is not null) return null; // already in it
+        var lesson = _db.GetLessons().FirstOrDefault(l => l.Questions.Contains(questionId) || l.Checks.Contains(questionId));
+        if (lesson is null) return null;
+        var read = _db.GetLessonProgress().TryGetValue(lesson.Id, out var p) && p.ReadAt is not null;
+        return new LessonRefDto(lesson.Id, lesson.Title, read);
     }
 
     private FeedbackDto Feedback(SessionItem item, PendingAnswer pending)
@@ -670,6 +843,97 @@ public sealed class StudyHost
             correct && q.IsExercise && _failedRuns > 0,
             _failedRuns,
             Explain(q.Id),
-            _flagged);
+            _flagged,
+            q.IsScenario && _assess is { } a && a.QuestionId == q.Id
+                ? new AssessmentDto(a.Running, a.Result is { } r ? Ai.Assessment.Key(r.Verdict) : null, a.Result?.Feedback, a.Result?.Covered, a.Error, a.Via)
+                : null,
+            q.IsScenario ? q.Rubric : null);
+    }
+
+    // ------------------------------------------------------------------ lessons
+
+    public LessonsDto Lessons()
+    {
+        lock (_gate)
+        {
+            var lessons = _db.GetLessons();
+            var progress = _db.GetLessonProgress();
+            var seen = _db.GetCards().Select(c => c.QuestionId).ToHashSet();
+            var active = _db.GetActiveQuestions().Select(q => q.Id).ToHashSet();
+            var byTopic = lessons.GroupBy(l => l.Topic).ToDictionary(g => g.Key, g => g.ToList());
+            return new LessonsDto(TopicCatalog.Group(byTopic.Keys).Select(g => new LessonCategoryDto(g.Category.Key, g.Category.Name,
+                g.Topics.Select(t => new LessonTopicDto(t, TopicCatalog.Name(t), byTopic[t].Select(l =>
+                {
+                    progress.TryGetValue(l.Id, out var p);
+                    var questions = l.Questions.Where(active.Contains).ToList();
+                    return new LessonSummaryDto(l.Id, l.Title, l.Summary, l.Minutes, p?.OpenedAt is not null, p?.ReadAt is not null,
+                        l.Checks.Count, l.Checks.Count(seen.Contains), questions.Count, questions.Count(seen.Contains));
+                }).ToList())).ToList())).ToList());
+        }
+    }
+
+    public LessonDto Lesson(string id)
+    {
+        lock (_gate)
+        {
+            var l = _db.GetLesson(id) ?? throw new StudyError(404, "There's no such lesson.");
+            var progress = _db.GetLessonProgress();
+            if (!progress.ContainsKey(id))
+            {
+                _db.MarkLesson(id, read: false, _service.Now);
+                _service.LogEvent(StudyEvent.LessonOpened, id);
+            }
+            var seen = _db.GetCards().Select(c => c.QuestionId).ToHashSet();
+            var questions = _db.GetActiveQuestions().ToDictionary(q => q.Id);
+            var lessonQuestions = l.Questions.Where(questions.ContainsKey).ToList();
+            return new LessonDto(l.Id, l.Topic, TopicCatalog.Name(l.Topic), l.Title, l.Summary, l.Minutes, l.Sections, l.Diagram,
+                l.Checks.Where(questions.ContainsKey).Select(c => new LessonCheckDto(c, questions[c].Prompt, seen.Contains(c))).ToList(),
+                lessonQuestions.Count, lessonQuestions.Count(seen.Contains),
+                progress.TryGetValue(id, out var p) && p.ReadAt is not null,
+                _chooseExplainer(Keys().GetKey()).Explainer is not null);
+        }
+    }
+
+    /// <summary>
+    /// "check": the lesson's written questions (and the lesson counts as read, so its quiz questions come first among new
+    /// ones from now on). "quiz": its quiz questions straight away. Both are practice-style sessions (no daily limit) that
+    /// record real reviews, and neither replaces the saved practice choice.
+    /// </summary>
+    public StateDto StartLesson(string lessonId, string part)
+    {
+        lock (_gate)
+        {
+            if (_session is { IsFinished: false, Pending: not null })
+                throw new StudyError(409, "Finish the current question first.");
+            var lesson = _db.GetLesson(lessonId) ?? throw new StudyError(404, "There's no such lesson.");
+            var ids = part switch
+            {
+                "check" => lesson.Checks,
+                "quiz" => lesson.Questions,
+                _ => throw new StudyError(400, "part must be \"check\" or \"quiz\"."),
+            };
+            EndCore();
+
+            if (part == "check" || !_db.GetLessonProgress().TryGetValue(lessonId, out var p) || p.ReadAt is null)
+            {
+                _db.MarkLesson(lessonId, read: true, _service.Now);
+                _service.LogEvent(StudyEvent.LessonRead, lessonId);
+            }
+
+            var filter = new SessionFilter { QuestionIds = ids.ToHashSet() };
+            var plan = _service.PlanPractice(filter);
+            if (plan.IsEmpty) throw new StudyError(400, "This lesson has no questions to answer yet.");
+            // Keep the lesson's order (checks as authored; quiz questions as the planner orders them).
+            if (part == "check")
+                plan = plan with { Items = plan.Items.OrderBy(i => ids.ToList().IndexOf(i.Question.Id)).ToList() };
+            _session = new StudySession(_service, plan, _random, filter);
+            _lesson = lesson;
+            _shuffle = false;
+            _description = (part == "check" ? "Check: " : "Quiz: ") + lesson.Title;
+            _homeMessage = null;
+            _lastCompleted = null;
+            Advance();
+            return State();
+        }
     }
 }

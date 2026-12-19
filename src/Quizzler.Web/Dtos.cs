@@ -21,20 +21,47 @@ public sealed record StateDto(
     CompletedDto? LastCompleted,
     FinishedDto? Finished);
 
-/// <param name="SavedFilter">The last filter chosen (in the app or here), to preselect in the picker.</param>
+/// <param name="SavedFilter">The last Today filter chosen (in the app or here), to preselect in the picker.</param>
 /// <param name="LearnMore">Offer to go past today's new-question limit; null when no unseen questions are left.</param>
-public sealed record HomeDto(bool HasQuestions, int DueReviews, int NewAvailable, string? NextReview, FilterDto SavedFilter, string? Message, LearnMoreDto? LearnMore = null);
+/// <param name="SavedPractice">The last practice choice (topics, kinds, style), to preselect.</param>
+/// <param name="PracticeShuffle">The last practice order: shuffled (true) or due → new → learned.</param>
+public sealed record HomeDto(
+    bool HasQuestions,
+    int DueReviews,
+    int NewAvailable,
+    string? NextReview,
+    FilterDto SavedFilter,
+    string? Message,
+    LearnMoreDto? LearnMore,
+    FilterDto SavedPractice,
+    bool PracticeShuffle);
 
 /// <summary>"Learn N more new": start with this filter and moreNew = true. Label describes the filter (null = everything).</summary>
 public sealed record LearnMoreDto(int Count, FilterDto Filter, string? Label);
 
-public sealed record SessionDto(int Position, int Total, int Answered, int Correct, string Description);
+/// <param name="Mode">"daily", "practice" or "lesson" (a lesson's checks or questions).</param>
+/// <param name="Remaining">Questions still to come after the current one (practice: grows when a miss is re-queued).</param>
+public sealed record SessionDto(int Position, int Total, int Answered, int Correct, string Description, string Mode, int Remaining);
 
 /// <param name="Style">"mixed", "mc" or "typed".</param>
 /// <param name="Kinds">Kind keys (e.g. "csharp-exercise"); empty = all.</param>
-public sealed record FilterDto(string Style, IReadOnlyList<string> Kinds);
+/// <param name="Topics">Topics ("design/microservices"); empty or null = all.</param>
+public sealed record FilterDto(string Style, IReadOnlyList<string> Kinds, IReadOnlyList<string>? Topics = null);
 
-public sealed record PlanDto(int Total, int Reviews, int New, IReadOnlyList<KindCountDto> Kinds);
+/// <param name="Mode">"daily" (due + today's new) or "practice" (everything in the filter).</param>
+public sealed record PlanRequest(string? Mode, FilterDto Filter);
+
+/// <param name="Total">Questions the session would have.</param>
+/// <param name="Learned">Practice: already learned and not due (daily sessions never include these).</param>
+/// <param name="Kinds">Each kind's count in this mode, style and topics.</param>
+/// <param name="Categories">Every category and topic with its counts in the chosen style and kinds (whatever topics are picked).</param>
+public sealed record PlanDto(int Total, int Reviews, int New, int Learned, IReadOnlyList<KindCountDto> Kinds, IReadOnlyList<CategoryDto> Categories);
+
+public sealed record CategoryDto(string Key, string Name, IReadOnlyList<TopicCountDto> Topics);
+
+/// <param name="Unseen">Never answered. Daily sessions take at most today's allowance of these; practice takes them all.</param>
+/// <param name="Learned">Answered before and not due yet.</param>
+public sealed record TopicCountDto(string Topic, string Name, int Total, int Due, int Unseen, int Learned);
 
 public sealed record KindCountDto(string Key, string Label, int Count, bool Exercise);
 
@@ -56,7 +83,17 @@ public sealed record QuestionDto(
     IReadOnlyList<string>? Options,
     bool OptionsAreCode,
     TypedDto? Typed,
-    ExerciseDto? Exercise);
+    ExerciseDto? Exercise,
+    string TopicName,
+    ScenarioDto? Scenario = null,
+    LessonRefDto? Lesson = null);
+
+/// <param name="Passage">The text to analyse (markdown).</param>
+/// <param name="ClaudeMarks">Claude will mark the answer; otherwise the user grades it against the key points.</param>
+public sealed record ScenarioDto(string Passage, int Points, bool ClaudeMarks);
+
+/// <summary>The lesson a question belongs to, so the page can link back to it.</summary>
+public sealed record LessonRefDto(string Id, string Title, bool Read);
 
 public sealed record TypedDto(bool MultiLine, string Hint);
 
@@ -89,7 +126,14 @@ public sealed record FeedbackDto(
     bool PassedAfterRetries,
     int FailedRuns,
     ExplainDto Explain,
-    bool Flagged);
+    bool Flagged,
+    AssessmentDto? Assessment = null,
+    IReadOnlyList<string>? Rubric = null);
+
+/// <summary>Claude's marking of a written scenario answer.</summary>
+/// <param name="Verdict">"right", "partly" or "wrong"; null while running or after an error.</param>
+/// <param name="Covered">Per rubric point: whether the answer made it.</param>
+public sealed record AssessmentDto(bool Running, string? Verdict, string? Feedback, IReadOnlyList<bool>? Covered, string? Error, string? Via);
 
 /// <param name="Result">The query's real result (rows questions).</param>
 /// <param name="Tables">The setup tables, with which rows affect the result.</param>
@@ -141,9 +185,42 @@ public sealed record RunDto(
 }
 
 /// <summary>The question just answered: when it comes back.</summary>
-public sealed record CompletedDto(string QuestionId, bool Correct, string NextReview, string NextMode);
+/// <param name="Early">Answered before it was due (practice): a right answer left the schedule as it was.</param>
+/// <param name="Requeued">Missed in practice: it comes back later in this session.</param>
+public sealed record CompletedDto(string QuestionId, bool Correct, string NextReview, string NextMode, bool Early = false, bool Requeued = false);
 
-public sealed record FinishedDto(int Answered, int Correct, string? NextReview, LearnMoreDto? LearnMore = null);
+/// <param name="Mode">"daily" or "practice".</param>
+/// <param name="Again">Practice: the same choice, to go round again.</param>
+/// <param name="Lesson">A lesson session: the lesson to go back to.</param>
+public sealed record FinishedDto(int Answered, int Correct, string? NextReview, LearnMoreDto? LearnMore, string Mode, FilterDto? Again, bool Shuffle,
+    LessonRefDto? Lesson = null);
+
+// ---------------------------------------------------------------- lessons
+
+public sealed record LessonsDto(IReadOnlyList<LessonCategoryDto> Categories);
+
+public sealed record LessonCategoryDto(string Key, string Name, IReadOnlyList<LessonTopicDto> Topics);
+
+public sealed record LessonTopicDto(string Topic, string Name, IReadOnlyList<LessonSummaryDto> Lessons);
+
+/// <param name="ChecksDone">Checks answered at least once.</param>
+/// <param name="QuestionsSeen">Of the lesson's quiz questions, how many have been answered at least once.</param>
+public sealed record LessonSummaryDto(
+    string Id, string Title, string Summary, int Minutes, bool Opened, bool Read,
+    int Checks, int ChecksDone, int Questions, int QuestionsSeen);
+
+/// <param name="Diagram">Nodes, edges and steps, as authored (see Quizzler.Core's Lesson).</param>
+public sealed record LessonDto(
+    string Id, string Topic, string TopicName, string Title, string Summary, int Minutes,
+    IReadOnlyList<Quizzler.Core.Questions.LessonSection> Sections,
+    Quizzler.Core.Questions.LessonDiagram? Diagram,
+    IReadOnlyList<LessonCheckDto> Checks,
+    int Questions, int QuestionsSeen, bool Read, bool ClaudeMarks);
+
+public sealed record LessonCheckDto(string Id, string Prompt, bool Answered);
+
+/// <param name="Part">"check" (the written questions; marks the lesson read) or "quiz" (its quiz questions, now).</param>
+public sealed record LessonStartRequest(string LessonId, string Part);
 
 public sealed record StatsDto(
     int CurrentStreak,
@@ -169,7 +246,9 @@ public sealed record LeechDto(string Id, string Prompt, int Wrong, int Attempts)
 
 // Request bodies.
 /// <param name="MoreNew">Go past today's new-question limit by one batch.</param>
-public sealed record StartRequest(FilterDto? Filter, bool MoreNew = false);
+/// <param name="Mode">"daily" (default) or "practice".</param>
+/// <param name="Shuffle">Practice: random order instead of due → new → learned.</param>
+public sealed record StartRequest(FilterDto? Filter, bool MoreNew = false, string? Mode = null, bool Shuffle = false);
 public sealed record ChoiceRequest(string QuestionId, int Index);
 public sealed record TypedRequest(string QuestionId, string Text);
 public sealed record CodeRequest(string QuestionId, string Code);

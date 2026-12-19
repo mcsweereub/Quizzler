@@ -19,11 +19,13 @@ public sealed class ImportCommand : AsyncCommand<ContentSettings>
         var dbPath = settings.ResolveDb();
         var db = QuizDatabase.Open(dbPath);
         var report = db.ImportQuestions(ok.Load.Questions, DateTimeOffset.Now);
+        var lessons = db.ImportLessons(ok.Load.Lessons, DateTimeOffset.Now);
 
         AnsiConsole.MarkupLine($"Database: [grey]{Markup.Escape(dbPath)}[/]");
         AnsiConsole.MarkupLine(
             $"[green]Imported.[/] {report.Added.Count} added, {report.Updated.Count} updated, " +
-            $"{report.Restored.Count} restored, {report.Retired.Count} retired, {report.Unchanged} unchanged.");
+            $"{report.Restored.Count} restored, {report.Retired.Count} retired, {report.Unchanged} unchanged." +
+            (lessons > 0 ? $" {lessons} lesson(s) added or updated." : ""));
 
         if (report.Retired.Count > 0)
         {
