@@ -80,6 +80,7 @@ public static class QuizzlerServer
         {
             ["/index.html"] = (Embedded("index.html"), "text/html; charset=utf-8"),
             ["/app.js"] = (Embedded("app.js"), "text/javascript; charset=utf-8"),
+            ["/hub-kit.css"] = (Embedded("hub-kit.css"), "text/css; charset=utf-8"),
             ["/app.css"] = (Embedded("app.css"), "text/css; charset=utf-8"),
             ["/favicon.svg"] = (Embedded("favicon.svg"), "image/svg+xml"),
         };

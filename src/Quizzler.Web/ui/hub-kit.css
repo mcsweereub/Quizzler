@@ -1,0 +1,614 @@
+/* hub-kit 3 (design version 3): the shared look for Orpheus module pages.
+ *
+ * Copy this file into a module and load it BEFORE the module's own CSS. Don't edit the copy: change it in the
+ * Orpheus repo (hub-kit/) and copy it again. How to use it, and the module shell rules: hub-kit/README.md.
+ *
+ * Inside Orpheus the hub sets every --hub-* variable on <html> itself, which beats the values here, so pages follow
+ * the user's scheme. The values below are what a page uses when opened on its own: Graphite, or Paper with
+ * <html data-hub-theme="light">. `Orpheus --hubkit` checks that they match what the hub really sends.
+ */
+
+/* ---- Tokens -------------------------------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: dark;
+
+  /* Colour (Graphite) */
+  --hub-bg: #050505;
+  --hub-surface: #0E0F11;
+  --hub-surface-alt: #16181B;
+  --hub-hover-solid: #16181B;
+  --hub-track: #1C1F23;
+  --hub-line: #23262B;
+  --hub-line-strong: #5F646C;
+  --hub-text: #F2F4F7;
+  --hub-text-2: #C9CFD8;
+  --hub-subtext: #A3ABB8;
+  --hub-faint: #8A93A1;
+  --hub-accent: #4CC2FF;
+  --hub-accent-2: #FF6FA3;
+  --hub-accent-3: #BEF04C; /* the one thing to look at first */
+  --hub-accent-gradient: linear-gradient(135deg, var(--hub-accent), var(--hub-accent-2));
+  --hub-accent-soft: rgba(76,194,255,0.188);
+  --hub-accent-glow: rgba(76,194,255,0.18);
+  --hub-on-accent: #0B0705;
+  --hub-chart-1: #2E9BE6;
+  --hub-chart-2: #E8457E;
+  --hub-chart-3: #72AA17;
+  --hub-bg-effect: none;
+  --hub-bg-strength: 0.6;
+  --hub-danger: #FF7A7A;
+  --hub-success: #3DDC97;
+  --hub-warning: #FFB547;
+
+  /* States */
+  --hub-hover: rgba(242,244,247,0.07);
+  --hub-pressed: rgba(242,244,247,0.13);
+  --hub-focus-ring: 0 0 0 2px #050505, 0 0 0 4px #4CC2FF;
+
+  /* Radius and depth */
+  --hub-radius: 14px;
+  --hub-radius-small: 8px;
+  --hub-radius-large: 19px;
+  --hub-highlight: rgba(255,255,255,0.06);
+  --hub-shadow-overlay: 0 8px 24px rgba(0,0,0,0.45);
+  --hub-scrim: rgba(0,0,0,0.55);
+  --hub-glass: rgba(14,15,17,0.72);
+
+  /* Spacing (4px scale) and control sizes */
+  --hub-space-3xs: 2px;
+  --hub-space-2xs: 4px;
+  --hub-space-xs: 8px;
+  --hub-space-sm: 12px;
+  --hub-space-md: 16px;
+  --hub-space-lg: 24px;
+  --hub-space-xl: 32px;
+  --hub-space-2xl: 48px;
+  --hub-space-3xl: 64px;
+  --hub-control-height: 32px;
+  --hub-target-min: 24px;
+
+  /* Type: use as `font: var(--hub-type-ui)` */
+  --hub-font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --hub-font-heading: "Oxanium", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --hub-font-mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+  --hub-type-caption: 400 12px/16px var(--hub-font);
+  --hub-type-ui-dense: 400 13px/18px var(--hub-font);
+  --hub-type-ui: 400 14px/20px var(--hub-font);
+  --hub-type-reading: 400 16px/24px var(--hub-font);
+  --hub-type-subtitle: 600 20px/28px var(--hub-font-heading);
+  --hub-type-title: 600 24px/32px var(--hub-font-heading);
+  --hub-type-headline: 600 32px/40px var(--hub-font-heading);
+  --hub-type-display: 600 40px/48px var(--hub-font-heading);
+  --hub-measure: 70ch;
+  --hub-label-tracking: 0.08em;
+
+  /* Motion */
+  --hub-duration-instant: 100ms;
+  --hub-duration-fast: 150ms;
+  --hub-duration-normal: 200ms;
+  --hub-duration-slow: 300ms;
+  --hub-ease-out: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --hub-ease-in: cubic-bezier(0.3, 0, 1, 1);
+  --hub-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* The kit's own mixes, worked out from the hub's colours. Status colours used as text move slightly toward the
+     text colour, so they still reach 4.5:1 on a hovered row. */
+  --hk-danger-text: color-mix(in srgb, var(--hub-danger) 85%, var(--hub-text));
+  --hk-success-text: color-mix(in srgb, var(--hub-success) 85%, var(--hub-text));
+  --hk-warning-text: color-mix(in srgb, var(--hub-warning) 85%, var(--hub-text));
+  --hk-accent-hover: color-mix(in srgb, var(--hub-accent) 92%, var(--hub-bg));
+  --hk-accent-pressed: color-mix(in srgb, var(--hub-accent) 84%, var(--hub-bg));
+  --hk-accent-2-hover: color-mix(in srgb, var(--hub-accent-2) 92%, var(--hub-bg));
+  --hk-accent-2-pressed: color-mix(in srgb, var(--hub-accent-2) 84%, var(--hub-bg));
+}
+
+/* Paper */
+:root[data-hub-theme="light"] {
+  color-scheme: light;
+
+  --hub-bg: #F5F6F8;
+  --hub-surface: #FFFFFF;
+  --hub-surface-alt: #E9ECF1;
+  --hub-hover-solid: #E9ECF1;
+  --hub-track: #E2E6EC;
+  --hub-line: #D5DAE1;
+  --hub-line-strong: #858C96;
+  --hub-text: #0B0D10;
+  --hub-text-2: #2B3038;
+  --hub-subtext: #4A515C;
+  --hub-faint: #5B6370;
+  --hub-accent: #0062E6;
+  --hub-accent-2: #C2337E;
+  --hub-accent-3: #316105;
+  --hub-accent-soft: rgba(0,98,230,0.188);
+  --hub-accent-glow: rgba(0,98,230,0.18);
+  --hub-on-accent: #FFFFFF;
+  --hub-chart-1: #2E6DD3;
+  --hub-chart-2: #B73C7A;
+  --hub-chart-3: #93690D;
+  --hub-danger: #C8283C;
+  --hub-success: #0C7F4E;
+  --hub-warning: #A35500;
+
+  --hub-hover: rgba(11,13,16,0.07);
+  --hub-pressed: rgba(11,13,16,0.13);
+  --hub-focus-ring: 0 0 0 2px #F5F6F8, 0 0 0 4px #0062E6;
+
+  --hub-highlight: rgba(255,255,255,0);
+  --hub-shadow-overlay: 0 8px 24px rgba(16,18,22,0.14);
+  --hub-scrim: rgba(16,18,22,0.32);
+  --hub-glass: rgba(255,255,255,0.8);
+
+  /* On light, hover goes darker, so white text on the accent keeps its contrast. */
+  --hk-accent-hover: color-mix(in srgb, var(--hub-accent) 88%, var(--hub-text));
+  --hk-accent-pressed: color-mix(in srgb, var(--hub-accent) 78%, var(--hub-text));
+  --hk-accent-2-hover: color-mix(in srgb, var(--hub-accent-2) 88%, var(--hub-text));
+  --hk-accent-2-pressed: color-mix(in srgb, var(--hub-accent-2) 78%, var(--hub-text));
+}
+
+/* ---- Page ---------------------------------------------------------------------------------------------------- */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--hub-bg);
+  color: var(--hub-text);
+  font: var(--hub-type-ui);
+  scrollbar-color: var(--hub-line-strong) transparent;
+}
+
+a { color: var(--hub-accent); text-underline-offset: 2px; }
+
+[hidden] { display: none !important; }
+
+/* One focus ring everywhere. The transparent outline becomes visible in Windows high-contrast mode, which drops
+   box-shadows. */
+:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--hub-focus-ring);
+}
+
+/* The whole module page: no brand header, straight into the nav or the content. */
+.hk-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--hub-space-xl);
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--hub-space-lg) var(--hub-space-xl) var(--hub-space-2xl);
+}
+
+/* A page with a side nav (hk-tabs-side) on the left and hk-page beside it. */
+.hk-split { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
+
+/* Things in a line that wrap when there's no room: buttons, filters, a heading with its actions. */
+.hk-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hub-space-sm); }
+.hk-row-between { justify-content: space-between; }
+
+/* Things in a column: a label with its card, form fields. */
+.hk-stack { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--hub-space-md); }
+.hk-stack > * + .hk-label { margin-top: var(--hub-space-md); } /* more space above a new group than inside one */
+
+/* Cards side by side, as many as fit. */
+.hk-grid { display: grid; gap: var(--hub-space-lg); grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+
+/* ---- Text ---------------------------------------------------------------------------------------------------- */
+
+.hk-title { margin: 0; font: var(--hub-type-title); letter-spacing: -0.01em; }
+.hk-subtitle { margin: 0; font: var(--hub-type-subtitle); }
+.hk-text { margin: 0; color: var(--hub-subtext); }
+.hk-caption { margin: 0; font: var(--hub-type-caption); color: var(--hub-faint); }
+.hk-reading { font: var(--hub-type-reading); max-width: var(--hub-measure); }
+
+/* Names a group of things ("KEY NUMBERS"). Write it in sentence case; the kit does the capitals. */
+.hk-label {
+  margin: 0;
+  font: var(--hub-type-caption);
+  font-weight: 500;
+  letter-spacing: var(--hub-label-tracking);
+  text-transform: uppercase;
+  color: var(--hub-faint);
+}
+
+/* A value: price, time, percentage, ID. */
+.hk-mono { margin: 0; font-family: var(--hub-font-mono); font-variant-numeric: tabular-nums; }
+
+/* The one big number on a card. */
+.hk-figure {
+  margin: 0;
+  font: 400 32px/40px var(--hub-font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Status as text. Always with words or a sign as well ("▲ 1.6%"), never colour alone. */
+.hk-danger { color: var(--hk-danger-text); }
+.hk-success { color: var(--hk-success-text); }
+.hk-warning { color: var(--hk-warning-text); }
+
+/* ---- Buttons ------------------------------------------------------------------------------------------------- */
+
+/* The plain button is the outlined, secondary one. Add hk-primary to at most one button per view. */
+.hk-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hub-space-xs);
+  min-height: var(--hub-control-height);
+  margin: 0;
+  padding: var(--hub-space-2xs) var(--hub-space-md);
+  border: 1px solid var(--hub-line-strong);
+  border-radius: var(--hub-radius-small);
+  background: transparent;
+  color: var(--hub-text);
+  font: var(--hub-type-ui);
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--hub-duration-instant) var(--hub-ease-standard);
+}
+.hk-btn:hover { background: var(--hub-hover); }
+.hk-btn:active { background: var(--hub-pressed); }
+
+.hk-btn.hk-primary {
+  border-color: transparent;
+  background: var(--hub-accent) linear-gradient(120deg, var(--hub-accent), var(--hub-accent-2)) border-box;
+  color: var(--hub-on-accent);
+  font-weight: 600;
+}
+.hk-btn.hk-primary:hover { background: var(--hk-accent-hover) linear-gradient(120deg, var(--hk-accent-hover), var(--hk-accent-2-hover)) border-box; }
+.hk-btn.hk-primary:active { background: var(--hk-accent-pressed) linear-gradient(120deg, var(--hk-accent-pressed), var(--hk-accent-2-pressed)) border-box; }
+
+/* Deletes or stops something. Say what in the label ("Delete note"). */
+.hk-btn.hk-danger { border-color: var(--hub-danger); color: var(--hk-danger-text); }
+
+/* No outline: for toolbars and rows, where the place already says "button". */
+.hk-btn.hk-quiet { border-color: transparent; color: var(--hub-text-2); }
+
+.hk-btn.hk-small { min-height: var(--hub-target-min); padding: var(--hub-space-3xs) var(--hub-space-xs); font: var(--hub-type-ui-dense); }
+
+/* Just an icon: give it an aria-label and a title. */
+.hk-btn.hk-icon { width: var(--hub-control-height); padding: 0; }
+.hk-btn.hk-icon.hk-small { width: var(--hub-target-min); }
+
+.hk-btn:disabled, .hk-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.hk-btn:disabled:not(.hk-primary) { background: transparent; }
+.hk-btn.hk-primary:disabled { background: var(--hub-accent); }
+
+/* ---- Inputs -------------------------------------------------------------------------------------------------- */
+
+/* Label, control, then a hint or an error. */
+.hk-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hub-space-2xs); }
+.hk-field > label { color: var(--hub-text-2); }
+
+.hk-input {
+  width: 100%;
+  min-height: var(--hub-control-height);
+  margin: 0;
+  padding: 5px var(--hub-space-sm);
+  border: 1px solid var(--hub-line-strong);
+  border-radius: var(--hub-radius-small);
+  background: var(--hub-bg);
+  color: var(--hub-text);
+  font: var(--hub-type-ui);
+}
+.hk-input::placeholder { color: var(--hub-faint); opacity: 1; }
+.hk-input:hover:not(:disabled) { border-color: var(--hub-subtext); }
+.hk-input:disabled { opacity: .5; cursor: not-allowed; }
+.hk-input[aria-invalid="true"] { border-color: var(--hub-danger); }
+.hk-input[type="number"] { font-family: var(--hub-font-mono); text-align: right; }
+
+textarea.hk-input { min-height: 80px; resize: vertical; }
+
+select.hk-input {
+  appearance: none;
+  padding-right: var(--hub-space-xl);
+  /* A chevron drawn from two gradients, so it follows the theme (an image couldn't). */
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--hub-subtext) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--hub-subtext) 50%);
+  background-position: right 16px center, right 11px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+select.hk-input option { background: var(--hub-surface-alt); color: var(--hub-text); }
+
+/* The message under a field. Start the text with what went wrong; the ⚠ is added here. */
+.hk-error { display: flex; gap: var(--hub-space-2xs); margin: 0; font: var(--hub-type-caption); color: var(--hk-danger-text); }
+.hk-error::before { content: "⚠" / ""; }
+
+/* <label class="hk-check"><input type="checkbox"> Text</label>, also for radios and (with hk-switch on the input)
+   on/off switches. */
+.hk-check { display: inline-flex; align-items: center; gap: var(--hub-space-xs); min-height: var(--hub-target-min); cursor: pointer; }
+.hk-check:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.hk-check input {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid var(--hub-line-strong);
+  border-radius: 4px;
+  background: var(--hub-bg);
+  cursor: inherit;
+}
+.hk-check input[type="radio"] { border-radius: 50%; }
+.hk-check:hover input:not(:disabled) { border-color: var(--hub-subtext); }
+.hk-check input:checked, .hk-check:hover input:checked { border-color: var(--hub-accent); background: var(--hub-accent); }
+.hk-check input:checked::before { content: ""; background: var(--hub-on-accent); }
+.hk-check input[type="checkbox"]:checked::before {
+  width: 10px;
+  height: 10px;
+  clip-path: polygon(14% 47%, 4% 58%, 38% 90%, 97% 22%, 86% 12%, 37% 68%);
+}
+.hk-check input[type="radio"]:checked::before { width: 6px; height: 6px; border-radius: 50%; }
+
+.hk-check input.hk-switch { width: 32px; height: 18px; border-radius: 9px; place-content: center start; padding: 0 3px; }
+.hk-check input[type="checkbox"].hk-switch::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  clip-path: none;
+  background: var(--hub-subtext);
+  transition: transform var(--hub-duration-instant) var(--hub-ease-standard);
+}
+.hk-check input[type="checkbox"].hk-switch:checked::before { background: var(--hub-on-accent); transform: translateX(14px); }
+
+/* ---- Cards --------------------------------------------------------------------------------------------------- */
+
+/* A panel and a 1px line. No shadow: shadows are for menus and dialogs. */
+.hk-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--hub-space-sm);
+  padding: var(--hub-space-lg);
+  border: 1px solid var(--hub-line);
+  border-radius: var(--hub-radius);
+  background: var(--hub-surface);
+}
+/* For a table or list that should reach the card's edges. */
+.hk-card.hk-flush { padding: 0; overflow: hidden; }
+
+/* ---- Tables -------------------------------------------------------------------------------------------------- */
+
+/* Goes round the table so a wide one scrolls by itself. Give it tabindex="0", role="region" and an aria-label. */
+.hk-table-wrap { overflow: auto; }
+.hk-table-wrap:focus-visible { box-shadow: inset 0 0 0 2px var(--hub-accent); outline-offset: -2px; }
+
+.hk-table { width: 100%; border-collapse: collapse; font: var(--hub-type-ui); font-variant-numeric: tabular-nums; }
+.hk-table th, .hk-table td { padding: var(--hub-space-xs) var(--hub-space-md); text-align: left; vertical-align: middle; }
+.hk-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--hub-surface);
+  box-shadow: inset 0 -1px 0 var(--hub-line); /* a border would scroll away from a sticky header */
+  color: var(--hub-subtext);
+  font: var(--hub-type-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hk-table tbody th { font-weight: 400; }
+.hk-table tbody tr + tr > * { border-top: 1px solid var(--hub-track); }
+.hk-table tbody tr:hover { background: var(--hub-hover); }
+.hk-table tbody tr[aria-selected="true"] { background: var(--hub-accent-soft); box-shadow: inset 2px 0 0 var(--hub-accent); }
+
+/* Figures: on both the <th> and the <td>s of a number column. */
+.hk-table .hk-num { text-align: right; white-space: nowrap; }
+.hk-table td.hk-num { font-family: var(--hub-font-mono); font-size: 13px; }
+
+.hk-table.hk-dense { font: var(--hub-type-ui-dense); font-variant-numeric: tabular-nums; }
+.hk-table.hk-dense th, .hk-table.hk-dense td { padding: var(--hub-space-2xs) var(--hub-space-xs); }
+
+/* ---- Tabs: a module's one inner nav -------------------------------------------------------------------------- */
+
+/* Mark the current one with aria-selected="true" (role="tab") or aria-current="page" (links). */
+.hk-tabs { display: flex; flex-wrap: wrap; gap: var(--hub-space-2xs); box-shadow: inset 0 -1px 0 var(--hub-line); }
+.hk-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hub-space-xs);
+  min-height: 40px;
+  margin: 0;
+  padding: var(--hub-space-xs) var(--hub-space-sm);
+  border: 0;
+  border-radius: var(--hub-radius-small) var(--hub-radius-small) 0 0;
+  background: transparent;
+  color: var(--hub-subtext);
+  font: var(--hub-type-ui);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--hub-duration-instant) var(--hub-ease-standard);
+}
+.hk-tab:hover { background: var(--hub-hover); color: var(--hub-text); }
+.hk-tab[aria-selected="true"], .hk-tab[aria-current="page"] { color: var(--hub-text); box-shadow: inset 0 -2px 0 var(--hub-accent); }
+.hk-tab:focus-visible { border-radius: var(--hub-radius-small); box-shadow: inset 0 0 0 2px var(--hub-accent); outline-offset: -2px; }
+
+/* The same nav down the left side, for a module with many views. Matches the hub's own sidebar. */
+.hk-tabs.hk-tabs-side {
+  flex-flow: column;
+  padding: var(--hub-space-lg) var(--hub-space-sm);
+  box-shadow: inset -1px 0 0 var(--hub-track);
+}
+.hk-tabs-side .hk-tab { min-height: 36px; border-radius: var(--hub-radius-small); }
+.hk-tabs-side .hk-tab[aria-selected="true"], .hk-tabs-side .hk-tab[aria-current="page"] {
+  background: var(--hub-hover-solid);
+  box-shadow: inset 2px 0 0 var(--hub-accent);
+}
+.hk-tabs-side .hk-tab:focus-visible { box-shadow: inset 0 0 0 2px var(--hub-accent); }
+
+/* A count beside a tab's name. */
+.hk-count { font: var(--hub-type-caption); font-family: var(--hub-font-mono); color: var(--hub-subtext); }
+
+/* ---- Menus --------------------------------------------------------------------------------------------------- */
+
+/* <div class="hk-menu-anchor"> button + <div class="hk-menu" role="menu"> </div>. Add data-open to show it.
+   Keyboard behaviour (arrows, Esc) needs script: <Menu> in HubKit.tsx has it. */
+.hk-menu-anchor { position: relative; display: inline-block; }
+.hk-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--hub-space-2xs));
+  left: 0;
+  display: grid;
+  min-width: 200px;
+  padding: var(--hub-space-2xs);
+  border: 1px solid var(--hub-line);
+  border-radius: var(--hub-radius);
+  background: var(--hub-surface-alt);
+  box-shadow: var(--hub-shadow-overlay);
+  transform-origin: top left;
+  /* Closed: leaves quickly. Hidden with visibility, so Tab can't reach it. */
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(.97);
+  transition: opacity var(--hub-duration-fast) var(--hub-ease-in), transform var(--hub-duration-fast) var(--hub-ease-in),
+              visibility 0s var(--hub-duration-fast);
+}
+.hk-menu.hk-menu-right { left: auto; right: 0; transform-origin: top right; }
+.hk-menu[data-open] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--hub-duration-normal) var(--hub-ease-out), transform var(--hub-duration-normal) var(--hub-ease-out),
+              visibility 0s;
+}
+.hk-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hub-space-lg);
+  width: 100%;
+  min-height: var(--hub-control-height);
+  margin: 0;
+  padding: var(--hub-space-2xs) var(--hub-space-sm);
+  border: 0;
+  border-radius: var(--hub-radius-small);
+  background: transparent;
+  color: var(--hub-text);
+  font: var(--hub-type-ui);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.hk-menu-item:hover { background: var(--hub-hover); }
+.hk-menu-item:active { background: var(--hub-pressed); }
+.hk-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--hub-accent); outline-offset: -2px; }
+.hk-menu-item:disabled { opacity: .5; cursor: not-allowed; background: transparent; }
+.hk-menu-item.hk-danger { color: var(--hk-danger-text); }
+.hk-menu-item kbd { font: var(--hub-type-caption); font-family: var(--hub-font-mono); color: var(--hub-subtext); }
+.hk-menu hr { width: 100%; height: 1px; margin: var(--hub-space-2xs) 0; border: 0; background: var(--hub-line); }
+
+/* ---- Badges -------------------------------------------------------------------------------------------------- */
+
+/* A short state in words. The dot carries the colour; the word carries the meaning. */
+.hk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--hub-space-3xs) var(--hub-space-xs);
+  border: 1px solid var(--hub-line);
+  border-radius: 999px;
+  color: var(--hub-text-2);
+  font: var(--hub-type-caption);
+  white-space: nowrap;
+}
+.hk-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--hub-faint); }
+.hk-badge.hk-danger::before { background: var(--hub-danger); }
+.hk-badge.hk-success::before { background: var(--hub-success); }
+.hk-badge.hk-warning::before { background: var(--hub-warning); }
+.hk-badge.hk-danger, .hk-badge.hk-success, .hk-badge.hk-warning { color: var(--hub-text-2); }
+/* Working right now. */
+.hk-badge.hk-live::before { background: var(--hub-accent); box-shadow: 0 0 0 3px var(--hub-accent-glow); }
+
+/* ---- Empty states -------------------------------------------------------------------------------------------- */
+
+/* Replaces the empty table or list: what goes here, why it's empty, one action. */
+.hk-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--hub-space-xs);
+  padding: var(--hub-space-2xl) var(--hub-space-lg);
+  text-align: center;
+}
+.hk-empty > p { margin: 0; max-width: 45ch; color: var(--hub-subtext); }
+.hk-empty > .hk-btn { margin-top: var(--hub-space-xs); }
+
+/* ---- Front page: what needs you, in the dashboard's look ------------------------------------------------------- */
+
+/* On <body>: a faint glow of the two accents in opposite corners, as on the dashboard. */
+.hk-ambient {
+  min-height: 100vh;
+  background:
+    radial-gradient(60% 420px at 100% 0, color-mix(in srgb, var(--hub-accent-2) 13%, transparent), transparent 70%),
+    radial-gradient(55% 420px at 0 100%, color-mix(in srgb, var(--hub-accent) 10%, transparent), transparent 70%),
+    var(--hub-bg);
+  background-attachment: fixed;
+}
+
+/* Two cards side by side, the first wider; and rows of equal ones. */
+.hk-wide, .hk-two, .hk-four { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 860px) {
+  .hk-wide { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+  .hk-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 560px) { .hk-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 980px) { .hk-four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* The one card to look at first. One per page, never two: it's the only place the third accent is used. */
+.hk-card.hk-focal {
+  border-color: color-mix(in srgb, var(--hub-accent-3) 50%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--hub-accent-3) 12%, transparent), color-mix(in srgb, var(--hub-accent-3) 2%, transparent) 60%), var(--hub-surface);
+}
+.hk-headline { margin: 0; font: 700 clamp(26px, 3.6vw, 38px)/1.12 var(--hub-font-heading); letter-spacing: -0.015em; color: var(--hub-accent-3); overflow-wrap: anywhere; }
+/* Its main button. The page colour as text, because the third accent always stands out from the page. */
+.hk-focal .hk-btn.hk-primary { background: var(--hub-accent-3); color: var(--hub-bg); }
+.hk-focal .hk-btn.hk-primary:hover { background: color-mix(in srgb, var(--hub-accent-3) 88%, var(--hub-text)); }
+.hk-focal .hk-btn, .hk-btn.hk-large { min-height: 40px; }
+/* Small facts along the bottom of the focal card. */
+.hk-foot { display: flex; flex-wrap: wrap; gap: var(--hub-space-xs) 28px; margin-top: var(--hub-space-xs); padding-top: var(--hub-space-sm); border-top: 1px solid color-mix(in srgb, var(--hub-accent-3) 24%, transparent); }
+
+/* A level from 0 to 100: <span class="hk-bar"><i style="width: 58%"></i></span>, with the number beside it. */
+.hk-bar { position: relative; display: block; height: 6px; border-radius: 6px; background: var(--hub-track); overflow: hidden; }
+.hk-bar > i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--hub-accent), var(--hub-accent-2)); }
+.hk-focal .hk-bar > i { background: var(--hub-accent-3); }
+
+/* Rows with a thin line between them. */
+.hk-list { margin: 0; padding: 0; list-style: none; }
+.hk-list > li { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 11px 0; border-top: 1px solid var(--hub-track); }
+.hk-list > li:first-child { border-top: 0; padding-top: 2px; }
+.hk-grow { flex: 1 1 0; min-width: 0; }
+.hk-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.hk-count.hk-hot { padding: 1px 7px; border-radius: 9px; background: var(--hub-accent-3); color: var(--hub-bg); font-weight: 600; }
+
+/* ---- Small windows, reduced motion, high contrast ------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+  .hk-page { padding: var(--hub-space-md); gap: var(--hub-space-lg); }
+  .hk-split { grid-template-columns: minmax(0, 1fr); min-height: 0; align-content: start; }
+  .hk-tabs.hk-tabs-side { flex-flow: row wrap; padding: var(--hub-space-xs) var(--hub-space-md); box-shadow: inset 0 -1px 0 var(--hub-track); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .hk-check input { appearance: auto; }
+  .hk-check input::before { display: none; }
+  .hk-tab[aria-selected="true"], .hk-tab[aria-current="page"] { text-decoration: underline; }
+  .hk-btn.hk-primary, .hk-btn.hk-quiet { border-color: ButtonBorder; }
+}

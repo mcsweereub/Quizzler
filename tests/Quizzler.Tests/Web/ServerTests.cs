@@ -73,7 +73,7 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Contains("default-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal("nosniff", page.Headers.GetValues("X-Content-Type-Options").Single());
 
-        foreach (var file in new[] { "/app.js", "/app.css", "/favicon.svg" })
+        foreach (var file in new[] { "/app.js", "/hub-kit.css", "/app.css", "/favicon.svg" })
             Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync(file)).StatusCode);
 
         var api = await _http.SendAsync(Request(HttpMethod.Get, "/api/state"));

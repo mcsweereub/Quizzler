@@ -128,7 +128,7 @@ Its contract v1 (same as TheInformantGUI's `hub/contract.py`) is implemented in 
 - Listens on 127.0.0.1 only, on `--port`. `GET /health` → `{"status":"ok","app":<id>,"version":...}`, no token.
   **`app` must equal the manifest's id** (MyHub refuses otherwise), hence `--app-id quizzler-dev` in the dev manifest.
 - Every other request needs `X-Hub-Token` = env `HUB_TOKEN` (≥ 16 chars), never accepted in a URL. Only the page shell
-  (`/`, `/index.html`, `/app.js`, `/app.css`, `/favicon.svg`) is open. The page reads the token from `#token=` once,
+  (`/`, `/index.html`, `/app.js`, `/hub-kit.css`, `/app.css`, `/favicon.svg`) is open. The page reads the token from `#token=` once,
   keeps it in sessionStorage, clears the fragment. Non-loopback Host → 421. CORS only for `HUB_ORIGIN` origins.
   CSP self-only (no inline scripts, no external anything), nosniff, no-referrer, `no-store` on /api. `GET /api/status`
   is the token-checked ping MyHub's module test uses.
@@ -138,7 +138,7 @@ Its contract v1 (same as TheInformantGUI's `hub/contract.py`) is implemented in 
 
 Structure: `QuizzlerServer.Build` (pipeline + endpoints), `StudyHost` (the one session, server-side, so a reload or a
 reopened module resumes on the same question with the same options; every mutating call names the question id and
-gets 409 if it's stale), `Dtos.cs`, `ui/` (embedded resources: index.html, app.js, app.css; plain script, no build;
+gets 409 if it's stale), `Dtos.cs`, `ui/` (embedded resources: index.html, app.js, app.css, and hub-kit.css, a copy of Orpheus's `hub-kit/hub-kit.css` (change it there and copy it again); plain script, no build;
 markdown is HTML-escaped before the `code`/**bold**/*italic*/fence subset is applied). StudyHost mirrors
 `QuizViewModel`'s rules (default outcome, exercise "struggled" after failed runs, drafts in `draft:<id>`, the
 `session_filter` / `practice_filter` settings). If you change study behaviour in the app, change it here too.

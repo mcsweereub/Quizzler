@@ -29,7 +29,7 @@ public static class HubContract
     /// <summary>Paths served without the token: the health check and the page shell.</summary>
     public static readonly IReadOnlySet<string> OpenPaths = new HashSet<string>(StringComparer.Ordinal)
     {
-        "/health", "/", "/index.html", "/app.js", "/app.css", "/favicon.svg",
+        "/health", "/", "/index.html", "/app.js", "/hub-kit.css", "/app.css", "/favicon.svg",
     };
 
     public static string NewToken() =>
