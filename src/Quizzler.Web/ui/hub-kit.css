@@ -72,10 +72,10 @@
   --hub-font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --hub-font-heading: "Oxanium", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --hub-font-mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
-  --hub-type-caption: 400 12px/16px var(--hub-font);
-  --hub-type-ui-dense: 400 13px/18px var(--hub-font);
-  --hub-type-ui: 400 14px/20px var(--hub-font);
-  --hub-type-reading: 400 16px/24px var(--hub-font);
+  --hub-type-caption: 400 12px/18px var(--hub-font);
+  --hub-type-ui-dense: 400 13px/20px var(--hub-font);
+  --hub-type-ui: 400 14px/23px var(--hub-font);
+  --hub-type-reading: 400 16px/26px var(--hub-font);
   --hub-type-subtitle: 600 20px/28px var(--hub-font-heading);
   --hub-type-title: 600 24px/32px var(--hub-font-heading);
   --hub-type-headline: 600 32px/40px var(--hub-font-heading);
@@ -585,6 +585,7 @@ select.hk-input option { background: var(--hub-surface-alt); color: var(--hub-te
 .hk-list { margin: 0; padding: 0; list-style: none; }
 .hk-list > li { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 11px 0; border-top: 1px solid var(--hub-track); }
 .hk-list > li:first-child { border-top: 0; padding-top: 2px; }
+.hk-list .hk-grow > .hk-caption { margin-top: 4px; }
 .hk-grow { flex: 1 1 0; min-width: 0; }
 .hk-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .hk-count.hk-hot { padding: 1px 7px; border-radius: 9px; background: var(--hub-accent-3); color: var(--hub-bg); font-weight: 600; }

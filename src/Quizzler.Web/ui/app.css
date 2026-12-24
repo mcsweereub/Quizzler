@@ -55,6 +55,7 @@
 h1 { font: var(--hub-type-title); margin: 0; }
 h2 { font: 600 16px/22px var(--hub-font-heading); margin: 0 0 10px; }
 h2 + p { margin-top: 0; }
+.figures .fig { margin: 2px 0; }
 .fig { font: 600 28px/34px var(--mono); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .intro { max-width: 75ch; }
 .intro p { margin: 6px 0 0; }
@@ -126,7 +127,7 @@ button.option.dimmed:not(.hk-tab) { color: var(--sub); border-color: var(--line)
 .verdict.correct { color: var(--good); }
 .verdict.incorrect { color: var(--bad); }
 .verdict.self-grade { color: var(--warn); }
-.explanation { margin-top: 10px; font-size: 15px; line-height: 24px; }
+.explanation { margin-top: 12px; font-size: 15px; line-height: 26px; }
 .label { font-size: 12px; font-weight: 600; color: var(--sub); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 14px; }
 .flagbox { display: flex; gap: 8px; margin-top: 12px; }
 
