@@ -99,8 +99,6 @@
   --hk-warning-text: color-mix(in srgb, var(--hub-warning) 85%, var(--hub-text));
   --hk-accent-hover: color-mix(in srgb, var(--hub-accent) 92%, var(--hub-bg));
   --hk-accent-pressed: color-mix(in srgb, var(--hub-accent) 84%, var(--hub-bg));
-  --hk-accent-2-hover: color-mix(in srgb, var(--hub-accent-2) 92%, var(--hub-bg));
-  --hk-accent-2-pressed: color-mix(in srgb, var(--hub-accent-2) 84%, var(--hub-bg));
 }
 
 /* Paper */
@@ -143,8 +141,6 @@
   /* On light, hover goes darker, so white text on the accent keeps its contrast. */
   --hk-accent-hover: color-mix(in srgb, var(--hub-accent) 88%, var(--hub-text));
   --hk-accent-pressed: color-mix(in srgb, var(--hub-accent) 78%, var(--hub-text));
-  --hk-accent-2-hover: color-mix(in srgb, var(--hub-accent-2) 88%, var(--hub-text));
-  --hk-accent-2-pressed: color-mix(in srgb, var(--hub-accent-2) 78%, var(--hub-text));
 }
 
 /* ---- Page ---------------------------------------------------------------------------------------------------- */
@@ -257,12 +253,12 @@ a { color: var(--hub-accent); text-underline-offset: 2px; }
 
 .hk-btn.hk-primary {
   border-color: transparent;
-  background: var(--hub-accent) linear-gradient(120deg, var(--hub-accent), var(--hub-accent-2)) border-box;
+  background: var(--hub-accent);
   color: var(--hub-on-accent);
   font-weight: 600;
 }
-.hk-btn.hk-primary:hover { background: var(--hk-accent-hover) linear-gradient(120deg, var(--hk-accent-hover), var(--hk-accent-2-hover)) border-box; }
-.hk-btn.hk-primary:active { background: var(--hk-accent-pressed) linear-gradient(120deg, var(--hk-accent-pressed), var(--hk-accent-2-pressed)) border-box; }
+.hk-btn.hk-primary:hover { background: var(--hk-accent-hover); }
+.hk-btn.hk-primary:active { background: var(--hk-accent-pressed); }
 
 /* Deletes or stops something. Say what in the label ("Delete note"). */
 .hk-btn.hk-danger { border-color: var(--hub-danger); color: var(--hk-danger-text); }

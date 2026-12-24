@@ -93,8 +93,8 @@ button:not(.hk-tab) {
 button:not(.hk-tab):hover:not(:disabled) { background-image: linear-gradient(var(--hover), var(--hover)); }
 button:not(.hk-tab):active:not(:disabled) { background-image: linear-gradient(var(--pressed), var(--pressed)); }
 button:disabled { opacity: 0.45; cursor: default; }
-button.primary:not(.hk-tab) { border-color: transparent; background: var(--accent) linear-gradient(120deg, var(--hub-accent), var(--hub-accent-2)) border-box; color: var(--accent-text); font-weight: 600; }
-button.primary:not(.hk-tab):hover:not(:disabled) { background: var(--hk-accent-hover) linear-gradient(120deg, var(--hk-accent-hover), var(--hk-accent-2-hover)) border-box; }
+button.primary:not(.hk-tab) { border-color: transparent; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.primary:not(.hk-tab):hover:not(:disabled) { background: var(--hk-accent-hover); }
 .hk-focal button.primary:not(.hk-tab), .hk-focal button.primary:not(.hk-tab):hover:not(:disabled) { background: var(--hub-accent-3); color: var(--hub-bg); }
 .hk-focal button.primary:not(.hk-tab):hover:not(:disabled) { background: color-mix(in srgb, var(--hub-accent-3) 88%, var(--hub-text)); }
 button.ghost:not(.hk-tab) { border-color: transparent; color: var(--hub-text-2); }
