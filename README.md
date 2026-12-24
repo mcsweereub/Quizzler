@@ -59,8 +59,8 @@ coding exercises, Ask Claude, flags, stats) as a page inside MyHub, sharing the 
 2. In MyHub: **Add module** → pick that `hub` folder → approve the command it shows.
 
 Opening it starts `quizzler-web.exe` on a loopback port; MyHub stops it when it closes. Re-running the installer
-updates it (reopen the module afterwards). To run it from this checkout instead (builds on first start), add the
-repo folder itself: its `manifest.json` is the dev module, **Quizzler (dev)**.
+updates it (reopen the module afterwards). Or add the repo folder itself, as Orpheus Setup suggests:
+Orpheus builds it when the source has changed, and otherwise starts the built program straight away.
 
 The page uses the same keys as the quiz window (`1`–`9`, `Enter`, `G`, `E`, `O`, `Y`/`N`, `X`, `F`, `Ctrl+Enter`).
 A session survives closing the module: reopen it and you're on the same question, and exercise code is kept as a

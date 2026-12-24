@@ -41,7 +41,7 @@ src/Quizzler.App         WPF tray app (net10.0-windows): tray icon with due-coun
 src/Quizzler.Web         MyHub module (`quizzler-web.exe`): ASP.NET Core loopback backend + a no-build vanilla JS page.
                          Same database as the app (client "hub"). See "MyHub module" below.
 tests/Quizzler.Tests     Unit + integration tests, and ContentBankTests (validates and executes content/).
-manifest.json            MyHub manifest for the dev module (dotnet run from the checkout, id quizzler-dev).
+manifest.json            Orpheus manifest for this folder (built from the checkout when it changes; id quizzler-dev).
 content/<area>/<topic>.json   The question bank (source of truth for questions).
 schema/questions.schema.json  JSON Schema for content files (editor validation/autocomplete).
 tools/                   install.ps1 / uninstall.ps1 (per-user install), make-icon.ps1 (regenerates the .ico).

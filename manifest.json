@@ -1,9 +1,9 @@
 {
-  "$comment": "MyHub module manifest (hub contract v1) for DEVELOPMENT: runs the backend from this checkout with dotnet run, so the first start includes a build. For everyday use, install (tools/install.ps1) and add %LOCALAPPDATA%\\Programs\\Quizzler\\hub in MyHub instead.",
+  "$comment": "Orpheus module manifest (hub contract v1) for this folder. Orpheus builds it when the source has changed and otherwise runs the built program directly. tools/install.ps1 installs a separate copy with its own manifest (src/Quizzler.Web/hub), for running without the source. The id stays quizzler-dev so existing Orpheus setups keep working.",
   "manifestVersion": 1,
   "id": "quizzler-dev",
-  "name": "Quizzler (dev)",
-  "description": "Quizzler's web backend, run from source.",
+  "name": "Quizzler",
+  "description": "Spaced-repetition quizzes and coding exercises for software engineering.",
   "icon": "lightbulb",
   "backend": {
     "kind": "dotnet",
