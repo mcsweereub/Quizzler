@@ -119,7 +119,7 @@ progress to another PC, close the app and copy that file. The log is `%LOCALAPPD
 
 Questions live in `content/<area>/<topic>.json` and follow `schema/questions.schema.json` (VS Code gives
 autocomplete and validation). Most are generated with Claude: the authoring rules are in
-[CLAUDE.md](CLAUDE.md), so asking Claude Code to "add 10 questions on C# generics" follows them.
+[docs/question-authoring.md](docs/question-authoring.md), so asking Claude Code to "add 10 questions on C# generics" follows them.
 
 ```json
 {
